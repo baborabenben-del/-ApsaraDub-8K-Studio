@@ -7,6 +7,7 @@ import {
   GEMINI_FLASH_LITE_TTS_MODEL,
   GEMINI_FLASH_TTS_MODEL,
   GEMINI_HYDROGEN_MODEL,
+  isAbortOrTimeoutError,
   isAuthKeyError,
   isDailyQuotaError,
   isMissingGeminiKeyError,
@@ -305,5 +306,53 @@ test("shouldFallbackFromGeminiTtsError gracefully catches missing GEMINI_API_KEY
   assert.equal(
     shouldFallbackFromGeminiTtsError(new Error("Gemini TTS returned empty audio.")),
     true
+  );
+});
+
+test("detects DOMException AbortError and TimeoutError as unavailable and falls back to Keyless when caller did not abort", async () => {
+  const abortErr = new DOMException("This operation was aborted", "AbortError");
+  const timeoutErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+
+  assert.equal(isAbortOrTimeoutError(abortErr), true);
+  assert.equal(isAbortOrTimeoutError(timeoutErr), true);
+  assert.equal(isQuotaOrUnavailableError(abortErr), true);
+  assert.equal(isQuotaOrUnavailableError(timeoutErr), true);
+  assert.equal(isAbortOrTimeoutError(new Error("403 API_KEY_INVALID")), false);
+
+  const tracker = new ModelQuotaTracker(60_000);
+  const attempted: string[] = [];
+
+  const outcome = await executeWithModelAndKeylessFallback({
+    primaryModel: GEMINI_HYDROGEN_MODEL,
+    backupModel: GEMINI_FLASH_LITE_MODEL,
+    tracker,
+    isAborted: () => false,
+    invokeModel: async (model) => {
+      attempted.push(model);
+      throw abortErr;
+    },
+    runKeylessFallback: async () => ({ ok: true, model: "keyless-dialogue-align" }),
+  });
+
+  assert.deepEqual(attempted, [GEMINI_HYDROGEN_MODEL, GEMINI_FLASH_LITE_MODEL]);
+  assert.equal(outcome.usedKeylessFallback, true);
+  assert.equal(outcome.result.model, "keyless-dialogue-align");
+
+  // When the caller explicitly aborts, propagate instead of falling back
+  let clientAborted = false;
+  await assert.rejects(
+    () =>
+      executeWithModelAndKeylessFallback({
+        primaryModel: GEMINI_HYDROGEN_MODEL,
+        backupModel: GEMINI_FLASH_LITE_MODEL,
+        tracker,
+        isAborted: () => clientAborted,
+        invokeModel: async () => {
+          clientAborted = true;
+          throw abortErr;
+        },
+        runKeylessFallback: async () => ({ ok: true, model: "should-not-run" }),
+      }),
+    /aborted/i
   );
 });

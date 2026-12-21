@@ -1,5 +1,10 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AudioLines, Film, Radio, Square, Volume2, VolumeX, Waves } from "lucide-react";
+import { ListeningDollMascot } from "./ListeningDollMascot";
+import {
+  computeListenCircleGeometry,
+  computeListenDisplayPercent,
+} from "../utils/listenOverlayMetrics";
 
 export interface AudioMeshListenState {
   active: boolean;
@@ -49,6 +54,10 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
   renderVariantRef.current = renderVariant;
 
   const drawStaticRef = useRef<(() => void) | null>(null);
+  const [boxSize, setBoxSize] = useState<{ width: number; height: number }>({
+    width: 720,
+    height: 405,
+  });
 
   useEffect(() => {
     if (!state.active) return;
@@ -72,6 +81,11 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
       if (rect.width > 0 && rect.height > 0) {
         width = rect.width;
         height = rect.height;
+        setBoxSize((prev) =>
+          Math.abs(prev.width - width) > 2 || Math.abs(prev.height - height) > 2
+            ? { width, height }
+            : prev
+        );
       }
       dpr = Math.min(1.5, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.round(width * dpr));
@@ -168,18 +182,18 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
 
       if (isSynth) {
         // Circular Water-Wave + Orbital Liquid Streams across the full video canvas (Aqua Cyan + Apsara Gold)
-        const cx = width * 0.5;
-        const cy = height * 0.51;
+        const synthGeom = computeListenCircleGeometry(width, height);
+        const cx = synthGeom.cx;
+        const cy = synthGeom.cy;
         const minDim = Math.min(width, height);
         const maxRadius = Math.hypot(width, height) * 0.6;
-        const minRippleRadius = minDim * 0.13;
+        const minRippleRadius = synthGeom.ringR * 1.05;
         const hasChunkProgress =
           typeof cur.totalChunks === "number" && cur.totalChunks > 0;
         const rawProgress = hasChunkProgress
-          ? Math.min(1, Math.max(0.03, (cur.completedChunks ?? 0) / Math.max(1, cur.totalChunks!)))
+          ? Math.min(1, Math.max(0.02, (cur.completedChunks ?? 0) / Math.max(1, cur.totalChunks!)))
           : 0;
         smoothedProgress += (rawProgress - smoothedProgress) * (reducedMotion ? 1 : 0.14);
-        const pctProgress = smoothedProgress;
 
         // 1. Deep Aqua-Cyan + Apsara Gold Center Water Glow
         const waterAura = ctx.createRadialGradient(
@@ -457,49 +471,184 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
           ctx.stroke();
         }
 
-        // 5. Circular Progress Ring Halo Around Center HUD
-        const haloR = minDim * 0.215;
+        // 5. Circular Running-Light Ring around Beautiful Animated Singing Doll & Large Percentage Readout
+        const { ringR, outerHaloR, innerHairR, innerDiscR } = synthGeom;
+        const twoPi = Math.PI * 2;
+
+        // Clean high-contrast dark translucent inner disc behind doll & numeral
         ctx.beginPath();
-        ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = "rgba(103, 232, 249, 0.16)";
+        ctx.arc(cx, cy, innerDiscR, 0, twoPi);
+        const discGrad = ctx.createRadialGradient(
+          cx,
+          cy - innerDiscR * 0.25,
+          innerDiscR * 0.08,
+          cx,
+          cy,
+          innerDiscR
+        );
+        discGrad.addColorStop(0, "rgba(10, 28, 52, 0.88)");
+        discGrad.addColorStop(0.68, "rgba(5, 14, 28, 0.91)");
+        discGrad.addColorStop(1, "rgba(3, 8, 18, 0.95)");
+        ctx.fillStyle = discGrad;
+        ctx.fill();
+
+        // Outer soft glowing guide halo & inner golden hairline ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerHaloR, 0, twoPi);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.26)";
         ctx.stroke();
 
-        const arcStart = hasChunkProgress
-          ? -Math.PI / 2
-          : -Math.PI / 2 + phaseTime * 1.4;
-        const arcEnd = hasChunkProgress
-          ? arcStart + pctProgress * Math.PI * 2
-          : arcStart + Math.PI * 0.65;
+        ctx.beginPath();
+        ctx.arc(cx, cy, innerHairR, 0, twoPi);
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.28)";
+        ctx.stroke();
 
+        // Subtle golden-aqua equalizer ticks orbiting outside the outer halo
+        const eqTicks = 48;
+        for (let k = 0; k < eqTicks; k++) {
+          const u = k / eqTicks;
+          const ang = u * twoPi + (reducedMotion ? 0 : phaseTime * 0.28);
+          const waveAmp =
+            0.25 +
+            0.5 * Math.abs(Math.sin(u * twoPi * 5 - phaseTime * 3.2)) *
+              (0.65 + smoothedEnergy * 0.55);
+          const isMajor = k % 4 === 0;
+          const tLen = (isMajor ? 5.5 : 2.5) + waveAmp * (isMajor ? 9 : 5.5);
+          const r0 = outerHaloR + 3;
+          const r1 = r0 + tLen;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+          ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+          ctx.lineWidth = isMajor ? 2.1 : 1.3;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = isMajor
+            ? `rgba(253, 224, 71, ${(0.36 + waveAmp * 0.58).toFixed(3)})`
+            : `rgba(34, 211, 238, ${(0.28 + waveAmp * 0.52).toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Main track ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, twoPi);
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+        ctx.stroke();
+
+        // Active percentage progress arc (Aqua Cyan -> Sky -> Apsara Gold)
+        const arcStart = -Math.PI / 2;
+        const arcEnd = hasChunkProgress
+          ? arcStart + smoothedProgress * twoPi
+          : arcStart + Math.PI * 0.72;
         const haloGrad = ctx.createLinearGradient(
-          cx - haloR,
-          cy - haloR,
-          cx + haloR,
-          cy + haloR
+          cx - ringR,
+          cy - ringR,
+          cx + ringR,
+          cy + ringR
         );
-        haloGrad.addColorStop(0, "rgba(34, 211, 238, 0.95)");
-        haloGrad.addColorStop(0.55, "rgba(165, 243, 252, 0.95)");
+        haloGrad.addColorStop(0, "rgba(34, 211, 238, 0.96)");
+        haloGrad.addColorStop(0.5, "rgba(165, 243, 252, 0.98)");
         haloGrad.addColorStop(1, "rgba(251, 191, 36, 0.98)");
 
         ctx.beginPath();
-        ctx.arc(cx, cy, haloR, arcStart, arcEnd);
-        ctx.lineWidth = 3.2;
+        ctx.arc(cx, cy, ringR, arcStart, arcEnd);
+        ctx.lineWidth = 14;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.18)";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, arcStart, arcEnd);
+        ctx.lineWidth = 7;
         ctx.lineCap = "round";
         ctx.strokeStyle = haloGrad;
         ctx.stroke();
 
-        // Luminous golden-aqua droplet tip at the active progress arc head
-        const tipX = cx + Math.cos(arcEnd) * haloR;
-        const tipY = cy + Math.sin(arcEnd) * haloR;
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, 4.2, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(253, 224, 71, 0.95)";
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, 8.5, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(34, 211, 238, 0.25)";
-        ctx.fill();
+        // Primary bright golden-aqua running light comet chasing clockwise around the ring
+        const runnerHead = reducedMotion
+          ? arcEnd
+          : -Math.PI / 2 + phaseTime * 2.55;
+        const runnerTailSpan = Math.PI * 0.56;
+        const runnerSlices = 32;
+        for (let s = 0; s < runnerSlices; s++) {
+          const f0 = s / runnerSlices;
+          const f1 = (s + 1) / runnerSlices;
+          const a0 = runnerHead - runnerTailSpan * (1 - f0);
+          const a1 = runnerHead - runnerTailSpan * (1 - f1);
+          const alpha = Math.pow(f1, 2.0);
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR, a0, a1);
+          ctx.lineWidth = 5 + f1 * 4;
+          ctx.lineCap = "round";
+          ctx.strokeStyle =
+            f1 > 0.72
+              ? `rgba(254, 240, 138, ${(alpha * 0.98).toFixed(3)})`
+              : f1 > 0.42
+              ? `rgba(251, 191, 36, ${(alpha * 0.86).toFixed(3)})`
+              : `rgba(103, 232, 249, ${(alpha * 0.84).toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Secondary twin running light on opposite side
+        const twinHead = runnerHead + Math.PI;
+        const twinTailSpan = Math.PI * 0.3;
+        const twinSlices = 16;
+        for (let s = 0; s < twinSlices; s++) {
+          const f0 = s / twinSlices;
+          const f1 = (s + 1) / twinSlices;
+          const a0 = twinHead - twinTailSpan * (1 - f0);
+          const a1 = twinHead - twinTailSpan * (1 - f1);
+          const alpha = Math.pow(f1, 2.1) * 0.84;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR, a0, a1);
+          ctx.lineWidth = 3.2 + f1 * 2.5;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = `rgba(125, 211, 252, ${alpha.toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Counter-orbiting golden running light on outer halo ring
+        const outerHead = reducedMotion
+          ? Math.PI * 0.35
+          : Math.PI * 0.5 - phaseTime * 1.45;
+        const outerTailSpan = Math.PI * 0.36;
+        const outerSlices = 18;
+        for (let s = 0; s < outerSlices; s++) {
+          const f0 = s / outerSlices;
+          const f1 = (s + 1) / outerSlices;
+          const a0 = outerHead + outerTailSpan * (1 - f0);
+          const a1 = outerHead + outerTailSpan * (1 - f1);
+          const alpha = Math.pow(f1, 2.0) * 0.78;
+          ctx.beginPath();
+          ctx.arc(cx, cy, outerHaloR, a0, a1);
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = `rgba(253, 224, 71, ${alpha.toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        const drawSynthSpark = (ang: number, rRadius: number, glowPx: number) => {
+          const sx = cx + Math.cos(ang) * rRadius;
+          const sy = cy + Math.sin(ang) * rRadius;
+          const sparkAura = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowPx);
+          sparkAura.addColorStop(0, "rgba(255, 251, 235, 1)");
+          sparkAura.addColorStop(0.32, "rgba(251, 191, 36, 0.76)");
+          sparkAura.addColorStop(0.7, "rgba(34, 211, 238, 0.34)");
+          sparkAura.addColorStop(1, "rgba(34, 211, 238, 0)");
+          ctx.beginPath();
+          ctx.arc(sx, sy, glowPx, 0, twoPi);
+          ctx.fillStyle = sparkAura;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.4, 0, twoPi);
+          ctx.fillStyle = "#fffbeb";
+          ctx.fill();
+        };
+
+        drawSynthSpark(runnerHead, ringR, 25);
+        drawSynthSpark(twinHead, ringR, 15);
       } else if (isRender && renderVariantRef.current === "minimal-glow-ring") {
         // Minimal Glow Ring (Cyan & Gold) centered around the large percentage readout
         const cx = width * 0.5;
@@ -1155,6 +1304,249 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
             ctx.fill();
           }
         }
+
+        // 5. Circular Running-Light Ring around Animated Doll Mascot & Large Percentage Readout
+        const geom = computeListenCircleGeometry(width, height);
+        const { cx, cy, ringR, outerHaloR, innerHairR, innerDiscR } = geom;
+        const twoPi = Math.PI * 2;
+        const listenPct = computeListenDisplayPercent({
+          mode: cur.mode,
+          completedChunks: cur.completedChunks,
+          totalChunks: cur.totalChunks,
+          liveLevel: cur.liveLevel,
+        });
+        const rawRingProgress = Math.min(1, Math.max(0.02, listenPct / 100));
+        smoothedProgress += (rawRingProgress - smoothedProgress) * (reducedMotion ? 1 : 0.16);
+
+        // Ambient glow behind the circle
+        const circleGlow = ctx.createRadialGradient(
+          cx,
+          cy,
+          ringR * 0.3,
+          cx,
+          cy,
+          ringR * 2.15
+        );
+        if (isLive) {
+          circleGlow.addColorStop(
+            0,
+            `rgba(16, 185, 129, ${(0.2 + smoothedEnergy * 0.14).toFixed(3)})`
+          );
+          circleGlow.addColorStop(0.45, "rgba(251, 191, 36, 0.09)");
+          circleGlow.addColorStop(1, "rgba(2, 6, 14, 0)");
+        } else {
+          circleGlow.addColorStop(
+            0,
+            `rgba(34, 211, 238, ${(0.22 + smoothedEnergy * 0.14).toFixed(3)})`
+          );
+          circleGlow.addColorStop(0.48, "rgba(251, 191, 36, 0.1)");
+          circleGlow.addColorStop(1, "rgba(2, 6, 14, 0)");
+        }
+        ctx.fillStyle = circleGlow;
+        ctx.fillRect(0, 0, width, height);
+
+        // Clean high-contrast translucent dark inner disc behind doll & numeral
+        ctx.beginPath();
+        ctx.arc(cx, cy, innerDiscR, 0, twoPi);
+        const discGrad = ctx.createRadialGradient(
+          cx,
+          cy - innerDiscR * 0.28,
+          innerDiscR * 0.08,
+          cx,
+          cy,
+          innerDiscR
+        );
+        discGrad.addColorStop(0, "rgba(12, 26, 48, 0.86)");
+        discGrad.addColorStop(0.7, "rgba(6, 14, 28, 0.9)");
+        discGrad.addColorStop(1, "rgba(4, 9, 20, 0.94)");
+        ctx.fillStyle = discGrad;
+        ctx.fill();
+
+        // Outer soft radial audio-reactive equalizer tick ring
+        const eqTickCount = 48;
+        for (let k = 0; k < eqTickCount; k++) {
+          const u = k / eqTickCount;
+          const ang = u * twoPi + (reducedMotion ? 0 : phaseTime * 0.24);
+          let amp = 0.22;
+          if (isLive) {
+            amp =
+              0.2 +
+              (cur.liveLevel ?? 0) *
+                (0.65 + 0.35 * Math.sin(u * twoPi * 5 - phaseTime * 5));
+          } else if (peaks && peaks.length > 0) {
+            const pIdx = Math.floor(((u + targetProgress * 0.5) % 1) * peaks.length);
+            amp = peaks[pIdx] ?? 0.22;
+          } else {
+            amp = 0.25 + 0.35 * Math.abs(Math.sin(u * twoPi * 4 - phaseTime * 3.1));
+          }
+          const isMajor = k % 4 === 0;
+          const tickLen =
+            (isMajor ? 5 : 2.5) + amp * (isMajor ? 9 : 6) * (0.6 + smoothedEnergy * 0.65);
+          const r0 = outerHaloR + 3;
+          const r1 = r0 + tickLen;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+          ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+          ctx.lineWidth = isMajor ? 2.1 : 1.3;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = isMajor
+            ? `rgba(253, 224, 71, ${(0.3 + amp * 0.62).toFixed(3)})`
+            : isLive
+            ? `rgba(52, 211, 153, ${(0.22 + amp * 0.55).toFixed(3)})`
+            : `rgba(56, 189, 248, ${(0.24 + amp * 0.55).toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Outer halo guide & inner golden hairline ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerHaloR, 0, twoPi);
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = isLive
+          ? "rgba(52, 211, 153, 0.24)"
+          : "rgba(103, 232, 249, 0.22)";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, innerHairR, 0, twoPi);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.22)";
+        ctx.stroke();
+
+        // Main circular track ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, twoPi);
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+        ctx.stroke();
+
+        // Active percentage progress arc
+        const arcStart = -Math.PI / 2;
+        const arcSweep = smoothedProgress * twoPi;
+        const arcEnd = arcStart + arcSweep;
+        const progGrad = ctx.createLinearGradient(
+          cx - ringR,
+          cy - ringR,
+          cx + ringR,
+          cy + ringR
+        );
+        if (isLive) {
+          progGrad.addColorStop(0, "rgba(52, 211, 153, 0.96)");
+          progGrad.addColorStop(0.55, "rgba(103, 232, 249, 0.96)");
+          progGrad.addColorStop(1, "rgba(251, 191, 36, 0.98)");
+        } else {
+          progGrad.addColorStop(0, "rgba(34, 211, 238, 0.96)");
+          progGrad.addColorStop(0.55, "rgba(125, 211, 252, 0.98)");
+          progGrad.addColorStop(1, "rgba(251, 191, 36, 0.98)");
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, arcStart, arcEnd);
+        ctx.lineWidth = 14;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = isLive
+          ? "rgba(52, 211, 153, 0.18)"
+          : "rgba(34, 211, 238, 0.18)";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, arcStart, arcEnd);
+        ctx.lineWidth = 7;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = progGrad;
+        ctx.stroke();
+
+        // Primary bright running light comet chasing clockwise around the ring
+        const runnerHead = reducedMotion
+          ? arcEnd
+          : -Math.PI / 2 + phaseTime * 2.55;
+        const runnerTailSpan = Math.PI * 0.56;
+        const runnerSlices = 32;
+        for (let s = 0; s < runnerSlices; s++) {
+          const f0 = s / runnerSlices;
+          const f1 = (s + 1) / runnerSlices;
+          const a0 = runnerHead - runnerTailSpan * (1 - f0);
+          const a1 = runnerHead - runnerTailSpan * (1 - f1);
+          const alpha = Math.pow(f1, 2.0);
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR, a0, a1);
+          ctx.lineWidth = 5 + f1 * 4;
+          ctx.lineCap = "round";
+          ctx.strokeStyle =
+            f1 > 0.72
+              ? `rgba(254, 240, 138, ${(alpha * 0.96).toFixed(3)})`
+              : f1 > 0.4
+              ? `rgba(251, 191, 36, ${(alpha * 0.85).toFixed(3)})`
+              : isLive
+              ? `rgba(52, 211, 153, ${(alpha * 0.82).toFixed(3)})`
+              : `rgba(103, 232, 249, ${(alpha * 0.82).toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Secondary counter-orbiting golden running light on outer halo ring
+        const outerHead = reducedMotion
+          ? Math.PI * 0.35
+          : Math.PI * 0.5 - phaseTime * 1.45;
+        const outerTailSpan = Math.PI * 0.34;
+        const outerSlices = 18;
+        for (let s = 0; s < outerSlices; s++) {
+          const f0 = s / outerSlices;
+          const f1 = (s + 1) / outerSlices;
+          const a0 = outerHead + outerTailSpan * (1 - f0);
+          const a1 = outerHead + outerTailSpan * (1 - f1);
+          const alpha = Math.pow(f1, 2.0) * 0.72;
+          ctx.beginPath();
+          ctx.arc(cx, cy, outerHaloR, a0, a1);
+          ctx.lineWidth = 2.4;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = `rgba(253, 224, 71, ${alpha.toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Second trailing aqua spark on the opposite side of main ring (twin running lights)
+        const twinHead = runnerHead + Math.PI;
+        const twinTailSpan = Math.PI * 0.28;
+        const twinSlices = 16;
+        for (let s = 0; s < twinSlices; s++) {
+          const f0 = s / twinSlices;
+          const f1 = (s + 1) / twinSlices;
+          const a0 = twinHead - twinTailSpan * (1 - f0);
+          const a1 = twinHead - twinTailSpan * (1 - f1);
+          const alpha = Math.pow(f1, 2.1) * 0.82;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR, a0, a1);
+          ctx.lineWidth = 3.2 + f1 * 2.4;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = isLive
+            ? `rgba(110, 231, 183, ${alpha.toFixed(3)})`
+            : `rgba(125, 211, 252, ${alpha.toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        // Bright glowing head spark beads on both running lights
+        const drawSpark = (ang: number, rRadius: number, glowPx: number) => {
+          const sx = cx + Math.cos(ang) * rRadius;
+          const sy = cy + Math.sin(ang) * rRadius;
+          const sparkAura = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowPx);
+          sparkAura.addColorStop(0, "rgba(255, 251, 235, 1)");
+          sparkAura.addColorStop(0.32, "rgba(251, 191, 36, 0.72)");
+          sparkAura.addColorStop(
+            0.7,
+            isLive ? "rgba(52, 211, 153, 0.3)" : "rgba(34, 211, 238, 0.32)"
+          );
+          sparkAura.addColorStop(1, "rgba(34, 211, 238, 0)");
+          ctx.beginPath();
+          ctx.arc(sx, sy, glowPx, 0, twoPi);
+          ctx.fillStyle = sparkAura;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.2, 0, twoPi);
+          ctx.fillStyle = "#fffbeb";
+          ctx.fill();
+        };
+
+        drawSpark(runnerHead, ringR, 24);
+        drawSpark(twinHead, ringR, 15);
       }
 
       ctx.restore();
@@ -1189,11 +1581,21 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
 
   const isSynth = state.mode === "synthesize";
   const isRender = state.mode === "render";
+  const isListenMascotMode = state.mode === "file" || state.mode === "live";
+  const isLiveMode = state.mode === "live";
   const isMinimalGlowRender =
     isRender && renderVariant === "minimal-glow-ring";
   const hasProgress =
     typeof state.totalChunks === "number" && state.totalChunks > 0;
-  const pct = hasProgress
+  const pct =
+    isListenMascotMode || isSynth
+      ? computeListenDisplayPercent({
+          mode: state.mode,
+          completedChunks: state.completedChunks,
+          totalChunks: state.totalChunks,
+          liveLevel: state.liveLevel,
+        })
+    : hasProgress
     ? Math.min(
         100,
         Math.max(
@@ -1204,6 +1606,7 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
         )
       )
     : 0;
+  const listenGeom = computeListenCircleGeometry(boxSize.width, boxSize.height);
 
   return (
     <div
@@ -1320,8 +1723,112 @@ export const AudioMeshWaveOverlay: React.FC<AudioMeshWaveOverlayProps> = ({
         </div>
       </div>
 
-      {/* Minimal Glow Ring HUD (Main Stage Player Render Only) */}
-      {isMinimalGlowRender ? (
+      {/* Circular Animated Doll Mascot & Large Percentage Ring HUD (Listen & Split Phrases + Voice Synthesis) */}
+      {isListenMascotMode || isSynth ? (
+        <>
+          <div
+            className="absolute z-10 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center text-center pointer-events-none"
+            style={{
+              left: `${listenGeom.cx}px`,
+              top: `${listenGeom.cy}px`,
+              width: `${listenGeom.innerDiscR * 1.9}px`,
+              height: `${listenGeom.innerDiscR * 1.9}px`,
+            }}
+          >
+            <ListeningDollMascot
+              sizePx={listenGeom.dollSizePx}
+              variant={isSynth ? "singing" : "listening"}
+              isLive={isLiveMode}
+              isThinking={Boolean(state.isThinking)}
+              energy={isLiveMode ? Math.max(0.25, state.liveLevel ?? 0.35) : 0.65}
+            />
+            <div
+              className="font-mono-tabular font-bold leading-none tracking-tight text-white flex items-baseline justify-center mt-0.5 drop-shadow-[0_4px_18px_rgba(34,211,238,0.55)]"
+              style={{ fontSize: `${listenGeom.pctFontPx}px` }}
+            >
+              <span>{pct}</span>
+              <span
+                className="font-semibold text-amber-300 ml-0.5"
+                style={{ fontSize: `${listenGeom.unitFontPx}px` }}
+              >
+                %
+              </span>
+            </div>
+          </div>
+
+          <div className="absolute inset-x-0 bottom-3 md:bottom-5 z-10 flex flex-col items-center gap-1 px-4 text-center pointer-events-none">
+            <div className="text-sm md:text-base font-bold text-white tracking-wide [text-wrap:balance] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+              {isSynth
+                ? state.isRetry
+                  ? "កំពុងព្យាយាមបង្កើតសំឡេង ApsaraVox ដែលនៅសល់..."
+                  : "កំពុងបង្កើតសំឡេង ApsaraVox"
+                : isLiveMode
+                ? state.isConnecting
+                  ? "កំពុងភ្ជាប់សំឡេងផ្ទាល់..."
+                  : state.isThinking
+                  ? "កំពុងស្តាប់ & វិភាគអត្ថន័យ..."
+                  : "កំពុងស្តាប់សំឡេងផ្ទាល់ & បំបែកឃ្លា"
+                : "កំពុងស្តាប់សំឡេង & បំបែកឃ្លា"}
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-200 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              {isSynth ? (
+                <>
+                  <span className="font-mono-tabular font-semibold text-cyan-300">
+                    បង្កើតបាន {state.completedChunks ?? 0}/
+                    {state.totalChunks ?? state.phrasesFound} ឃ្លា
+                  </span>
+                  {state.latestVoiceName && (
+                    <>
+                      <span className="text-slate-400" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="text-amber-300 font-medium truncate max-w-[180px]">
+                        {state.latestVoiceName}
+                      </span>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="font-mono-tabular font-semibold text-amber-300">
+                    រកឃើញ {state.phrasesFound} ឃ្លា
+                  </span>
+                  {hasProgress && (
+                    <>
+                      <span className="text-slate-400" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono-tabular text-sky-200">
+                        ផ្នែក {state.completedChunks ?? 0}/{state.totalChunks}
+                      </span>
+                    </>
+                  )}
+                  {isLiveMode && !hasProgress && (
+                    <>
+                      <span className="text-slate-400" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono-tabular text-emerald-300">
+                        កម្រិតសំឡេង {pct}%
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+            {(state.latestOriginalText || state.latestKhmerText) && (
+              <div className="max-w-lg w-full truncate text-xs text-cyan-100/95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                {state.latestSpeakerName && (
+                  <span className="text-amber-300 font-medium mr-1.5">
+                    {state.latestSpeakerName}:
+                  </span>
+                )}
+                <span>{state.latestKhmerText || state.latestOriginalText}</span>
+              </div>
+            )}
+          </div>
+        </>
+      ) : isMinimalGlowRender ? (
         <>
           <div className="absolute left-1/2 top-[46%] -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center justify-center text-center pointer-events-none">
             <div className="font-mono-tabular font-bold leading-none tracking-tight text-4xl sm:text-5xl md:text-6xl text-white drop-shadow-[0_4px_18px_rgba(34,211,238,0.45)] flex items-baseline justify-center">

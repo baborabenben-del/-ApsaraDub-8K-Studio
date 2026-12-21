@@ -37,12 +37,27 @@ export function isAuthKeyError(err: unknown): boolean {
   );
 }
 
+export function isAbortOrTimeoutError(err: unknown): boolean {
+  const errName =
+    err && typeof err === "object" && "name" in err
+      ? String((err as { name?: unknown }).name || "")
+      : "";
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    errName === "AbortError" ||
+    errName === "TimeoutError" ||
+    /AbortError|TimeoutError|operation was aborted|aborted due to timeout|504|DEADLINE_EXCEEDED|Deadline expired|timeout|timed out|ETIMEDOUT/i.test(
+      msg
+    )
+  );
+}
+
 export function isQuotaOrUnavailableError(err: unknown): boolean {
-  if (isProjectTierUnavailableError(err)) {
+  if (isProjectTierUnavailableError(err) || isAbortOrTimeoutError(err)) {
     return true;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  return /429|RESOURCE_EXHAUSTED|quota|503|UNAVAILABLE|ZeroGPU|high demand|504|DEADLINE_EXCEEDED|Deadline expired|timeout|timed out|not configured/i.test(
+  return /429|RESOURCE_EXHAUSTED|quota|503|UNAVAILABLE|ZeroGPU|high demand|not configured/i.test(
     msg
   );
 }

@@ -38,6 +38,7 @@ import {
   GEMINI_FLASH_LITE_MODEL,
   GEMINI_HYDROGEN_MODEL,
   GEMINI_TRANSCRIBE_MODEL,
+  isAbortOrTimeoutError,
   isAuthKeyError,
   isDailyQuotaError,
   isMissingGeminiKeyError,
@@ -2159,10 +2160,7 @@ async function callLocalKhmerTtsPython(params: {
 const geminiQuotaTracker = new ModelQuotaTracker();
 
 function isTimeoutOrDeadlineError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /504|DEADLINE_EXCEEDED|Deadline expired|timeout|timed out|ETIMEDOUT/i.test(
-    msg
-  );
+  return isAbortOrTimeoutError(err);
 }
 
 function markAllGeminiModelsUnavailable() {
@@ -5389,6 +5387,13 @@ Keys: s=startSec, e=endSec, n=Khmer speakerName, g="f"|"m", a="child"|"teen"|"ad
 
   // Fast holistic story-context Khmer alignment pass (runs automatically after chunked audio transcription or on demand)
   app.post("/api/drama/align-story-translations", async (req, res) => {
+    const reqAbortCtrl = new AbortController();
+    const handleResClose = () => {
+      if (!res.writableEnded) {
+        reqAbortCtrl.abort();
+      }
+    };
+    res.on("close", handleResClose);
     try {
       const {
         cues = [],
@@ -5439,12 +5444,17 @@ Keys: s=startSec, e=endSec, n=Khmer speakerName, g="f"|"m", a="child"|"teen"|"ad
         const needZhIndices = compactCues.some((c) =>
           /[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AFa-zA-Z]/.test(c.chineseText)
         );
-        const translatedMap = needZhIndices
-          ? await translateDialogueLinesKeyless(linesToMap, "auto", "km", {
+        let translatedMap = new Map<string, string>();
+        if (needZhIndices) {
+          try {
+            translatedMap = await translateDialogueLinesKeyless(linesToMap, "auto", "km", {
               conversational: !isWhisperStrictAlign,
               wordByWordStrict: isWhisperStrictAlign,
-            })
-          : new Map<string, string>();
+            });
+          } catch {
+            translatedMap = new Map<string, string>();
+          }
+        }
         const refinedCues = compactCues.map((c) => {
           const candidate =
             (needZhIndices ? translatedMap.get(c.id) : "") ||
@@ -5584,7 +5594,8 @@ TASK:
               model: modelName,
               contents: { parts },
               config: {
-                httpOptions: { timeout: 60000 },
+                httpOptions: { timeout: 45000 },
+                abortSignal: reqAbortCtrl.signal,
                 systemInstruction,
                 thinkingConfig: {
                   thinkingLevel: resolveSafeThinkingLevel(
@@ -5609,6 +5620,7 @@ TASK:
         primaryModel: GEMINI_HYDROGEN_MODEL,
         backupModel: GEMINI_FLASH_LITE_MODEL,
         tracker: geminiQuotaTracker,
+        isAborted: () => reqAbortCtrl.signal.aborted,
         invokeModel: (model) => runBatch(model, firstBatch, null),
         runKeylessFallback: () => runKeylessAlign(),
       });
@@ -5661,20 +5673,26 @@ TASK:
           remainingBatches.push(compactCues.slice(i, i + 80));
         }
         for (const remBatch of remainingBatches) {
+          if (reqAbortCtrl.signal.aborted) break;
           try {
             const remOutcome = await executeWithModelAndKeylessFallback({
               primaryModel: GEMINI_HYDROGEN_MODEL,
               backupModel: GEMINI_FLASH_LITE_MODEL,
               tracker: geminiQuotaTracker,
+              isAborted: () => reqAbortCtrl.signal.aborted,
               invokeModel: (model) => runBatch(model, remBatch, establishedContext),
             });
             allRefined = allRefined.concat(
               normalizeRefinedList(remOutcome.result.refinedCues)
             );
           } catch {
-            // Keep existing translations for overflow batch if rate-limited
+            // Keep existing translations for overflow batch if rate-limited or aborted
           }
         }
+      }
+
+      if (reqAbortCtrl.signal.aborted || res.writableEnded || res.headersSent) {
+        return;
       }
 
       res.json({
@@ -5685,9 +5703,14 @@ TASK:
         modelUsed: firstOutcome.modelUsed,
       });
     } catch (err) {
+      if (reqAbortCtrl.signal.aborted || res.writableEnded || res.headersSent) {
+        return;
+      }
       console.error("Align-story-translations error:", err);
       const formatted = parseFriendlyApiError(err);
       res.status(formatted.statusCode).json({ error: formatted.message });
+    } finally {
+      res.off("close", handleResClose);
     }
   });
 
