@@ -251,10 +251,6 @@ export const LiveSubtitleOverlay: React.FC<LiveSubtitleOverlayProps> = React.mem
           </div>
         )}
 
-        <span className="text-xs font-medium tracking-wide text-amber-300/95 mb-1 drop-shadow">
-          {activeCue.speakerName}
-        </span>
-
         {subtitleStyle === "kinetic" && kineticFrame ? (
           <div
             key={`${activeCue.id}-chunk-${kineticFrame.chunk.index}`}

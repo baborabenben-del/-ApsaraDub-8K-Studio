@@ -1100,13 +1100,10 @@ export async function renderVideoToMp4(
         ctx.scale(subtitleTransform.scale, subtitleTransform.scale);
 
         ctx.textAlign = "center";
-        ctx.font = `600 ${Math.round(26 * unit)}px 'Kantumruy Pro', sans-serif`;
-        ctx.fillStyle = "#FCD34D";
         const hasKhmer = Boolean(activeCue.khmerText?.trim());
         const hasZh = Boolean(
           showBilingual && hasKhmer && (kf ? kf.chunk.chineseSlice : activeCue.chineseText)
         );
-        ctx.fillText(activeCue.speakerName, 0, (hasZh ? -62 : -44) * unit);
 
         if (kf) {
           if (showBilingual && hasKhmer && kf.chunk.chineseSlice) {
