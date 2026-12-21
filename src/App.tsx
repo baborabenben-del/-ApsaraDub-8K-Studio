@@ -8260,6 +8260,50 @@ export default function App() {
               );
             })}
           </nav>
+
+            <div className="w-px h-5 bg-white/10 shrink-0" />
+
+            {/* Cue & Character Voice Inspector Circular Button (moved to left side) */}
+            <div
+              ref={cueMenuBtnRef}
+              onMouseEnter={(e) => showHeaderTooltip("cue-inspector", e.currentTarget)}
+              onMouseLeave={hideHeaderTooltip}
+              className="relative shrink-0"
+            >
+              <div className="w-8 h-8 sm:w-9 sm:h-9 running-light-ring running-light-ring-rose transition-transform duration-150 hover:scale-110 active:scale-95">
+                <button
+                  type="button"
+                  onClick={() => {
+                    hideHeaderTooltip();
+                    setMediaMenuAnchor(null);
+                    setVocalMenuAnchor(null);
+                    setDubMenuAnchor(null);
+                    setExportMenuAnchor(null);
+                    setStyleMenuAnchor(null);
+                    setChromeMenuAnchor(null);
+                    if (cueMenuAnchor) {
+                      setCueMenuAnchor(null);
+                    } else if (cueMenuBtnRef.current) {
+                      const anchor = getAnchorFromElement(cueMenuBtnRef.current);
+                      setCueMenuAnchor({ x: anchor.x, y: anchor.y });
+                    }
+                  }}
+                  aria-haspopup="dialog"
+                  aria-expanded={Boolean(cueMenuAnchor)}
+                  aria-label="កែសម្រួលឃ្លា និងសំឡេងតួអង្គ"
+                  className={`relative z-10 w-full h-full glass-3d-orb flex items-center justify-center ${
+                    cueMenuAnchor ? "glass-3d-orb-rose" : ""
+                  }`}
+                >
+                  <SlidersHorizontal className="relative z-10 w-4 h-4 text-rose-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]" />
+                </button>
+              </div>
+              {selectedCue && (
+                <span className="pointer-events-none absolute -top-1 -right-1 z-20 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-400 text-slate-950 text-[9px] font-bold font-mono-tabular flex items-center justify-center leading-none border border-[#0F141E] shadow">
+                  #{Math.max(1, cues.findIndex((c) => c.id === selectedCue.id) + 1)}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* 4 3D Clear Glass Circular Hub Buttons on the Same Row */}
@@ -8494,48 +8538,6 @@ export default function App() {
                   <Palette className="relative z-10 w-4 h-4 text-amber-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]" />
                 </button>
               </div>
-            </div>
-
-            {/* Section 6: Cue & Character Voice Inspector Circular Button */}
-            <div
-              ref={cueMenuBtnRef}
-              onMouseEnter={(e) => showHeaderTooltip("cue-inspector", e.currentTarget)}
-              onMouseLeave={hideHeaderTooltip}
-              className="relative shrink-0"
-            >
-              <div className="w-8 h-8 sm:w-9 sm:h-9 running-light-ring running-light-ring-rose transition-transform duration-150 hover:scale-110 active:scale-95">
-                <button
-                  type="button"
-                  onClick={() => {
-                    hideHeaderTooltip();
-                    setMediaMenuAnchor(null);
-                    setVocalMenuAnchor(null);
-                    setDubMenuAnchor(null);
-                    setExportMenuAnchor(null);
-                    setStyleMenuAnchor(null);
-                    setChromeMenuAnchor(null);
-                    if (cueMenuAnchor) {
-                      setCueMenuAnchor(null);
-                    } else if (cueMenuBtnRef.current) {
-                      const anchor = getAnchorFromElement(cueMenuBtnRef.current);
-                      setCueMenuAnchor({ x: anchor.x, y: anchor.y });
-                    }
-                  }}
-                  aria-haspopup="dialog"
-                  aria-expanded={Boolean(cueMenuAnchor)}
-                  aria-label="កែសម្រួលឃ្លា និងសំឡេងតួអង្គ"
-                  className={`relative z-10 w-full h-full glass-3d-orb flex items-center justify-center ${
-                    cueMenuAnchor ? "glass-3d-orb-rose" : ""
-                  }`}
-                >
-                  <SlidersHorizontal className="relative z-10 w-4 h-4 text-rose-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]" />
-                </button>
-              </div>
-              {selectedCue && (
-                <span className="pointer-events-none absolute -top-1 -right-1 z-20 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-400 text-slate-950 text-[9px] font-bold font-mono-tabular flex items-center justify-center leading-none border border-[#0F141E] shadow">
-                  #{Math.max(1, cues.findIndex((c) => c.id === selectedCue.id) + 1)}
-                </span>
-              )}
             </div>
 
             {/* Section 7: Setting (SITTING) Button */}

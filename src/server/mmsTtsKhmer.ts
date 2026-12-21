@@ -397,7 +397,9 @@ export function getMmsTtsKhmerStatus(): MmsTtsKhmerStatus {
 
 function isTransientHubError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /\b(429|502|503|504)\b|rate limit|timeout|ECONNRESET|fetch failed/i.test(msg);
+  return /\b(429|502|503|504)\b|rate\s*exceeded|rate\s*limit|too many requests|timeout|ECONNRESET|fetch failed/i.test(
+    msg
+  );
 }
 
 async function tryLoadRepo(

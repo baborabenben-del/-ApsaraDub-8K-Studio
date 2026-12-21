@@ -57,7 +57,7 @@ export function isQuotaOrUnavailableError(err: unknown): boolean {
     return true;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  return /429|RESOURCE_EXHAUSTED|quota|503|UNAVAILABLE|ZeroGPU|high demand|not configured/i.test(
+  return /429|RESOURCE_EXHAUSTED|quota|rate\s*exceeded|rate\s*limit|too many requests|503|UNAVAILABLE|ZeroGPU|high demand|not configured/i.test(
     msg
   );
 }

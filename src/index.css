@@ -4,6 +4,7 @@
 
 @layer base {
   :root {
+    color-scheme: dark;
     --font-display: "Outfit", "Kantumruy Pro", system-ui, sans-serif;
     --font-sans: "Kantumruy Pro", "Outfit", system-ui, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -23,6 +24,26 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Native <select> popups (unlayered so theme gradients / utility classes never turn options transparent) */
+select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #0b0e14 !important;
+  background-image: none !important;
+  color: #f1f5f9 !important;
+}
+
+select option:checked,
+select option:hover,
+select option:focus {
+  background-color: #1e293b !important;
+  background-image: none !important;
+  color: #ffffff !important;
 }
 
 /* Custom sleek studio scrollbars */
@@ -816,7 +837,7 @@
    ========================================================= */
 
 /* 2. Crystal Glass 3D */
-:root[data-panel-theme="crystal"] .bg-\[\#0B0E14\] {
+:root[data-panel-theme="crystal"] .bg-\[\#0B0E14\]:not(select):not(option):not(optgroup) {
   background: radial-gradient(circle at 20% 10%, #102542 0%, #070e1a 55%, #040811 100%);
 }
 :root[data-panel-theme="crystal"] .bg-\[\#0F141E\],
@@ -833,7 +854,7 @@
 }
 
 /* 3. Royal Gold Noir */
-:root[data-panel-theme="royal"] .bg-\[\#0B0E14\] {
+:root[data-panel-theme="royal"] .bg-\[\#0B0E14\]:not(select):not(option):not(optgroup) {
   background: radial-gradient(circle at 50% 0%, #1d150c 0%, #0b0907 60%, #060504 100%);
 }
 :root[data-panel-theme="royal"] .bg-\[\#0F141E\],
@@ -850,7 +871,7 @@
 }
 
 /* 4. Cyber Neon Indigo */
-:root[data-panel-theme="cyber"] .bg-\[\#0B0E14\] {
+:root[data-panel-theme="cyber"] .bg-\[\#0B0E14\]:not(select):not(option):not(optgroup) {
   background: radial-gradient(circle at 80% 10%, #1a103d 0%, #09081c 58%, #050510 100%);
 }
 :root[data-panel-theme="cyber"] .bg-\[\#0F141E\],
@@ -867,7 +888,7 @@
 }
 
 /* 5. Emerald Jade Studio */
-:root[data-panel-theme="emerald"] .bg-\[\#0B0E14\] {
+:root[data-panel-theme="emerald"] .bg-\[\#0B0E14\]:not(select):not(option):not(optgroup) {
   background: radial-gradient(circle at 25% 15%, #0b241d 0%, #05110e 60%, #030a08 100%);
 }
 :root[data-panel-theme="emerald"] .bg-\[\#0F141E\],

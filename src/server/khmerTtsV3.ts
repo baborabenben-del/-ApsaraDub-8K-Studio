@@ -284,8 +284,13 @@ async function downloadFileWithRetry(url: string, destPath: string): Promise<voi
         // ignore cleanup error
       }
       const msg = err instanceof Error ? err.message : String(err);
-      if (attempt === 0 && /\b(429|502|503|504)\b|fetch failed|timeout/i.test(msg)) {
-        await new Promise((r) => setTimeout(r, 1400));
+      if (
+        attempt === 0 &&
+        /\b(429|502|503|504)\b|rate\s*exceeded|rate\s*limit|too many requests|fetch failed|timeout/i.test(
+          msg
+        )
+      ) {
+        await new Promise((r) => setTimeout(r, 1800));
         continue;
       }
       throw err;
@@ -523,14 +528,15 @@ async function renderExpressiveV3To48kWav(
       inputArgs.push("-i", partPath);
 
       const chunkDur = Math.max(0.05, parts[i].pcm.length / sourceRate);
-      const fadeOutStart = Math.max(0.01, chunkDur - 0.012);
+      const fadeOutDur = Math.min(0.036, Math.max(0.012, chunkDur * 0.14));
+      const fadeOutStart = Math.max(0.01, chunkDur - fadeOutDur);
       const prosodyAf = buildKhmerV3ChunkProsodyFilter(parts[i].profile);
       const padSec =
         i < parts.length - 1 ? (parts[i].profile.pauseAfterMs / 1000).toFixed(3) : "0.000";
       const stageOut = `[p${i}]`;
       const extraPad = i < parts.length - 1 ? `,apad=pad_dur=${padSec}` : "";
       filterStages.push(
-        `[${i}:a]afade=t=in:st=0:d=0.010,afade=t=out:st=${fadeOutStart.toFixed(3)}:d=0.012,${prosodyAf}${extraPad}${stageOut}`
+        `[${i}:a]afade=t=in:st=0:d=0.018:curve=esin,afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeOutDur.toFixed(3)}:curve=esin,${prosodyAf}${extraPad}${stageOut}`
       );
       concatInputs.push(stageOut);
     }
@@ -598,7 +604,7 @@ export async function synthesizeWithKhmerTtsV3(params: {
 }): Promise<KhmerTtsV3SynthesizeResult> {
   const phraseSegments = splitKhmerPhrasesWithContours(
     params.text,
-    params.maxChunkChars ?? 115
+    params.maxChunkChars ?? 72
   );
   if (phraseSegments.length === 0) {
     throw new Error("មិនមានអត្ថបទសម្រាប់ Khmer TTS v3 ទេ។");
@@ -629,11 +635,12 @@ export async function synthesizeWithKhmerTtsV3(params: {
       const outputs = await engine.session.run({ [xName]: x, [lenName]: xLen });
       const rawData = outputs[engine.outputName]?.data;
       if (!rawData || rawData.length < 160) continue;
-      const f32 =
+      const speechF32 =
         rawData instanceof Float32Array
           ? rawData
           : Float32Array.from(rawData as ArrayLike<number>);
       const profile = computeKhmerV3ChunkProsody({
+        text: seg.text,
         emotion: params.emotion,
         preset: params.preset,
         breathLevel: params.breathLevel,
@@ -645,7 +652,8 @@ export async function synthesizeWithKhmerTtsV3(params: {
       if (typeof params.pauseMs === "number" && Number.isFinite(params.pauseMs)) {
         profile.pauseAfterMs = Math.max(60, Math.min(400, Math.round(params.pauseMs)));
       }
-      expressiveParts.push({ pcm: f32, profile });
+
+      expressiveParts.push({ pcm: speechF32, profile });
     }
 
     if (expressiveParts.length === 0) {

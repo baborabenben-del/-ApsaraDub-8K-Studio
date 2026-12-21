@@ -44,6 +44,17 @@ import {
   createMonotonicProgressReporter,
   createMonotonicTimestampTracker,
 } from "./renderProgressHelpers";
+import {
+  decodeBase64AudioBytes,
+  extractMatrixRotationDeg,
+  isAudioEncoderError,
+  mergeDuckingIntervals,
+  normalizeCuePlaybackTiming,
+  shouldUseAnonymousCors,
+  tagAudioEncoderError,
+  toExactArrayBuffer,
+  wrapSubtitleLines,
+} from "./mp4RenderHelpers";
 
 export type RenderSpeedMode = "turbo" | "standard";
 
@@ -123,6 +134,87 @@ function releaseHtmlVideoElement(vid: HTMLVideoElement | null) {
     }
   } catch {
     // ignore cleanup failure
+  }
+}
+
+async function loadImageWithTimeout(
+  url: string,
+  timeoutMs = 8000
+): Promise<HTMLImageElement | null> {
+  const img = new Image();
+  if (shouldUseAnonymousCors(url)) {
+    img.crossOrigin = "anonymous";
+  }
+  img.src = url;
+  await new Promise<void>((resolve) => {
+    const timer = window.setTimeout(() => resolve(), timeoutMs);
+    const done = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    img.onload = done;
+    img.onerror = done;
+  });
+  return img.naturalWidth > 0 ? img : null;
+}
+
+async function loadVideoElementReady(
+  url: string,
+  signal?: AbortSignal,
+  timeoutMs = 15000
+): Promise<HTMLVideoElement> {
+  throwIfAborted(signal);
+  const v = document.createElement("video");
+  if (shouldUseAnonymousCors(url)) {
+    v.crossOrigin = "anonymous";
+  }
+  v.src = url;
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = "auto";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        v.removeEventListener("canplay", onReady);
+        v.removeEventListener("loadeddata", onReady);
+        v.removeEventListener("error", onErr);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onReady = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const onErr = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error("Cannot load video for export"));
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new DOMException("Render cancelled", "AbortError"));
+      };
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error("Video load timed out for export"));
+      }, timeoutMs);
+      v.addEventListener("canplay", onReady, { once: true });
+      v.addEventListener("loadeddata", onReady, { once: true });
+      v.addEventListener("error", onErr, { once: true });
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    return v;
+  } catch (err) {
+    releaseHtmlVideoElement(v);
+    throw err;
   }
 }
 
@@ -415,20 +507,7 @@ function wrapTextLines(
   text: string,
   maxWidth: number
 ): string[] {
-  const words = text.split(" ");
-  const lines: string[] = [];
-  let current = "";
-  for (const w of words) {
-    const candidate = current ? `${current} ${w}` : w;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = w;
-    }
-  }
-  if (current) lines.push(current);
-  return lines;
+  return wrapSubtitleLines(text, maxWidth, (s) => ctx.measureText(s).width, 3);
 }
 
 function encodeAudioBufferToWav(buffer: AudioBuffer): Uint8Array {
@@ -577,20 +656,6 @@ interface DemuxedMp4Video {
   decoderConfig: VideoDecoderConfig;
 }
 
-function extractMatrixRotationDeg(matrix?: Int32Array | number[]): number {
-  if (!matrix || matrix.length < 2) return 0;
-  const a = matrix[0] / 65536;
-  const b = matrix[1] / 65536;
-  if (!Number.isFinite(a) || !Number.isFinite(b) || (a === 0 && b === 0)) {
-    return 0;
-  }
-  const raw = Math.round((Math.atan2(b, a) * 180) / Math.PI);
-  const norm = ((raw % 360) + 360) % 360;
-  if (Math.abs(norm - 90) <= 5) return 90;
-  if (Math.abs(norm - 180) <= 5) return 180;
-  if (Math.abs(norm - 270) <= 5) return 270;
-  return 0;
-}
 
 async function tryDemuxMp4ForWebCodecs(
   videoArrayBuffer: ArrayBuffer
@@ -852,23 +917,17 @@ export async function renderVideoToMp4(
       (async (): Promise<ArrayBuffer | null> => {
         if (videoUrl) {
           const resp = await fetch(videoUrl, { signal });
+          if (!resp.ok) {
+            throw new Error(`Cannot fetch video for export (HTTP ${resp.status})`);
+          }
           return resp.arrayBuffer();
         }
         await Promise.all(
           sampleSlides.map(async (s) => {
-            const img = new Image();
-            if (
-              !s.imageUrl.startsWith("blob:") &&
-              !s.imageUrl.startsWith("data:")
-            ) {
-              img.crossOrigin = "anonymous";
+            const img = await loadImageWithTimeout(s.imageUrl, 8000);
+            if (img) {
+              loadedSlides.push({ startSec: s.startSec, endSec: s.endSec, img });
             }
-            img.src = s.imageUrl;
-            await new Promise<void>((resolve) => {
-              img.onload = () => resolve();
-              img.onerror = () => resolve();
-            });
-            loadedSlides.push({ startSec: s.startSec, endSec: s.endSec, img });
           })
         );
         loadedSlides.sort((a, b) => a.startSec - b.startSec);
@@ -876,14 +935,7 @@ export async function renderVideoToMp4(
       })(),
       (async (): Promise<HTMLImageElement | null> => {
         if (!logoConfig.enabled || !logoConfig.imageUrl) return null;
-        const img = new Image();
-        img.crossOrigin = "anonymous";
-        img.src = logoConfig.imageUrl;
-        await new Promise<void>((resolve) => {
-          img.onload = () => resolve();
-          img.onerror = () => resolve();
-        });
-        return img.naturalWidth > 0 ? img : null;
+        return loadImageWithTimeout(logoConfig.imageUrl, 8000);
       })(),
       (async (): Promise<{
         adImg: HTMLImageElement | null;
@@ -898,10 +950,7 @@ export async function renderVideoToMp4(
         }
         if (adBannerConfig.mediaKind === "video") {
           const av = document.createElement("video");
-          if (
-            !adBannerConfig.imageUrl.startsWith("blob:") &&
-            !adBannerConfig.imageUrl.startsWith("data:")
-          ) {
+          if (shouldUseAnonymousCors(adBannerConfig.imageUrl)) {
             av.crossOrigin = "anonymous";
           }
           av.src = adBannerConfig.imageUrl;
@@ -926,14 +975,7 @@ export async function renderVideoToMp4(
             adGifFrames = await extractGifFramesIfAnimated(adBannerConfig.imageUrl);
           }
           if (!adGifFrames) {
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            img.src = adBannerConfig.imageUrl;
-            await new Promise<void>((resolve) => {
-              img.onload = () => resolve();
-              img.onerror = () => resolve();
-            });
-            if (img.naturalWidth > 0) adImg = img;
+            adImg = await loadImageWithTimeout(adBannerConfig.imageUrl, 8000);
           }
         }
         return { adImg, adVideo, adGifFrames };
@@ -961,23 +1003,7 @@ export async function renderVideoToMp4(
 
     // Only create HTMLVideoElement if offline VideoDecoder demux isn't available (e.g. WebM/MKV/video-ad)
     if (videoUrl && !offlineDemux) {
-      const v = document.createElement("video");
-      v.src = videoUrl;
-      v.crossOrigin = "anonymous";
-      v.muted = true;
-      v.playsInline = true;
-      v.preload = "auto";
-      await new Promise<void>((resolve, reject) => {
-        const onReady = () => {
-          v.removeEventListener("canplay", onReady);
-          v.removeEventListener("loadeddata", onReady);
-          resolve();
-        };
-        v.addEventListener("canplay", onReady, { once: true });
-        v.addEventListener("loadeddata", onReady, { once: true });
-        v.onerror = () => reject(new Error("Cannot load video for export"));
-      });
-      hiddenVideo = v;
+      hiddenVideo = await loadVideoElementReady(videoUrl, signal, 15000);
     }
 
     throwIfAborted(signal);
@@ -1197,7 +1223,7 @@ export async function renderVideoToMp4(
               activeCue.khmerText || activeCue.chineseText,
               maxBoxW * 0.88
             );
-            const visibleLines = khLines.slice(0, 2);
+            const visibleLines = khLines.slice(0, 3);
             const maxLineW = Math.max(
               200 * unit,
               ...visibleLines.map((ln) => ctx.measureText(ln).width)
@@ -1350,24 +1376,12 @@ export async function renderVideoToMp4(
         return;
       }
       const duckedVol = Math.min(safeBase, 0.12);
-      const sorted = [...intervals]
-        .filter((iv) => iv.endSec > iv.startSec)
-        .sort((a, b) => a.startSec - b.startSec);
-      if (sorted.length === 0) return;
+      const merged = mergeDuckingIntervals(intervals, 0.22);
+      if (merged.length === 0) return;
 
-      const merged: Array<{ startSec: number; endSec: number }> = [sorted[0]];
-      for (let i = 1; i < sorted.length; i++) {
-        const prev = merged[merged.length - 1];
-        const cur = sorted[i];
-        if (cur.startSec <= prev.endSec + 0.18) {
-          prev.endSec = Math.max(prev.endSec, cur.endSec);
-        } else {
-          merged.push({ ...cur });
-        }
-      }
-
+      let prevReleaseEnd = 0;
       for (const iv of merged) {
-        const attackStart = Math.max(0, originOffsetSec + iv.startSec - 0.065);
+        const attackStart = Math.max(prevReleaseEnd, originOffsetSec + iv.startSec - 0.065);
         const holdStart = Math.max(attackStart, originOffsetSec + iv.startSec);
         const releaseStart = Math.max(holdStart, originOffsetSec + iv.endSec);
         const releaseEnd = releaseStart + 0.14;
@@ -1375,6 +1389,7 @@ export async function renderVideoToMp4(
         gainParam.linearRampToValueAtTime(duckedVol, holdStart);
         gainParam.setValueAtTime(duckedVol, releaseStart);
         gainParam.linearRampToValueAtTime(safeBase, releaseEnd);
+        prevReleaseEnd = releaseEnd;
       }
     };
 
@@ -1397,7 +1412,9 @@ export async function renderVideoToMp4(
       const bgDecodeTask = (async () => {
         if (useBgmOnly && bgmAudioUrl && originalVolume > 0.005) {
           try {
-            const bgmArr = await (await fetch(bgmAudioUrl, { signal })).arrayBuffer();
+            const bgmResp = await fetch(bgmAudioUrl, { signal });
+            if (!bgmResp.ok) throw new Error(`BGM fetch failed (${bgmResp.status})`);
+            const bgmArr = await bgmResp.arrayBuffer();
             const bgmBytes = new Uint8Array(bgmArr);
             bgBuffer =
               tryDecodePcmWavDirect(offline, bgmBytes) ||
@@ -1409,7 +1426,11 @@ export async function renderVideoToMp4(
           try {
             const vidArr = videoArrayBuffer
               ? videoArrayBuffer.slice(0)
-              : await (await fetch(videoUrl, { signal })).arrayBuffer();
+              : await (async () => {
+                  const vidResp = await fetch(videoUrl, { signal });
+                  if (!vidResp.ok) throw new Error(`Video fetch failed (${vidResp.status})`);
+                  return vidResp.arrayBuffer();
+                })();
             try {
               bgBuffer = await offline.decodeAudioData(vidArr.slice(0));
             } catch {
@@ -1449,12 +1470,11 @@ export async function renderVideoToMp4(
           throwIfAborted(signal);
           if (!cue.dubAudioBase64) return null;
           try {
-            const bin = atob(cue.dubAudioBase64);
-            const bytes = new Uint8Array(bin.length);
-            for (let j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+            const bytes = decodeBase64AudioBytes(cue.dubAudioBase64);
+            if (!bytes) return null;
             const rawBuf =
               tryDecodePcmWavDirect(offline, bytes) ||
-              (await offline.decodeAudioData(bytes.buffer.slice(0)));
+              (await offline.decodeAudioData(toExactArrayBuffer(bytes).slice(0)));
             const audioBuf = trimAudioBufferSilence(offline, rawBuf);
             return { cue, i, audioBuf };
           } catch {
@@ -1484,16 +1504,18 @@ export async function renderVideoToMp4(
           const src = offline.createBufferSource();
           src.buffer = audioBuf;
 
-          const cueDur = Math.max(0.4, cue.endSec - cue.startSec);
-          let rate = 1.0;
-          if (!preserveSteadyPace && cue.fitToCue && audioBuf.duration > 0) {
-            rate = Math.min(1.42, Math.max(0.92, audioBuf.duration / cueDur));
-            src.playbackRate.value = rate;
-          }
+          const timing = normalizeCuePlaybackTiming({
+            startSec: cue.startSec,
+            endSec: cue.endSec,
+            audioDurationSec: audioBuf.duration,
+            totalDurationSec: totalDuration,
+            fitToCue: cue.fitToCue,
+            preserveSteadyPace,
+          });
+          if (!timing) continue;
+          src.playbackRate.value = timing.rate;
 
-          const playedDur = audioBuf.duration / rate;
-          const playStart = Math.max(0, cue.startSec);
-          const playEnd = Math.min(totalDuration, playStart + playedDur);
+          const { playStart, playEnd, playedDur } = timing;
           spokenIntervals.push({ startSec: playStart, endSec: playEnd });
 
           const cueEnv = offline.createGain();
@@ -1818,16 +1840,15 @@ export async function renderVideoToMp4(
                   muxer.addAudioChunk(chunk, meta, safeTs);
                 } catch (muxErr) {
                   if (!encoderError) {
-                    encoderError =
-                      muxErr instanceof Error
-                        ? muxErr
-                        : new Error("AudioEncoder mux chunk error");
+                    encoderError = tagAudioEncoderError(
+                      muxErr,
+                      "AudioEncoder mux chunk error"
+                    );
                   }
                 }
               },
               error: (err) => {
-                encoderError =
-                  err instanceof Error ? err : new Error("AudioEncoder error");
+                encoderError = tagAudioEncoderError(err, "AudioEncoder error");
               },
             });
             aEnc.configure(chosenAudioConfig);
@@ -2005,7 +2026,7 @@ export async function renderVideoToMp4(
                     lastAudioInterleaveSec = elapsedSec;
                     void encodeAudioUpToSec(elapsedSec + 0.5).catch((err) => {
                       if (!isAbortError(err) && !encoderError) {
-                        encoderError = err instanceof Error ? err : new Error("AudioEncoder error");
+                        encoderError = tagAudioEncoderError(err, "AudioEncoder error");
                       }
                     });
                   }
@@ -2114,23 +2135,7 @@ export async function renderVideoToMp4(
           } else {
             // Fallback HTMLVideoElement playback path for non-MP4/unsupported codecs
             if (!hiddenVideo && videoUrl) {
-              const v = document.createElement("video");
-              v.src = videoUrl;
-              v.crossOrigin = "anonymous";
-              v.muted = true;
-              v.playsInline = true;
-              v.preload = "auto";
-              await new Promise<void>((resolve, reject) => {
-                const onReady = () => {
-                  v.removeEventListener("canplay", onReady);
-                  v.removeEventListener("loadeddata", onReady);
-                  resolve();
-                };
-                v.addEventListener("canplay", onReady, { once: true });
-                v.addEventListener("loadeddata", onReady, { once: true });
-                v.onerror = () => reject(new Error("Cannot load video for export"));
-              });
-              hiddenVideo = v;
+              hiddenVideo = await loadVideoElementReady(videoUrl, signal, 15000);
             }
 
             const hv = hiddenVideo as VideoWithRVFC;
@@ -2284,8 +2289,7 @@ export async function renderVideoToMp4(
                     lastAudioInterleaveSec = clampedSec;
                     void encodeAudioUpToSec(clampedSec + 0.5).catch((err) => {
                       if (!isAbortError(err) && !encoderError) {
-                        encoderError =
-                          err instanceof Error ? err : new Error("AudioEncoder error");
+                        encoderError = tagAudioEncoderError(err, "AudioEncoder error");
                       }
                     });
                   }
@@ -2399,7 +2403,7 @@ export async function renderVideoToMp4(
         if (useClientAac) {
           try {
             const clientMp4Bytes = await runWithFallback(cfg, true);
-            finalBlob = new Blob([clientMp4Bytes.slice().buffer], {
+            finalBlob = new Blob([toExactArrayBuffer(clientMp4Bytes)], {
               type: "video/mp4",
             });
             muxedWithAac = true;
@@ -2407,9 +2411,7 @@ export async function renderVideoToMp4(
             break;
           } catch (err) {
             if (isAbortError(err)) throw err;
-            const isAudioErr =
-              err instanceof Error && err.message.includes("AudioEncoder");
-            if (isAudioErr) {
+            if (isAudioEncoderError(err)) {
               useClientAac = false;
               muxedWithAac = false;
             } else {
@@ -2431,7 +2433,7 @@ export async function renderVideoToMp4(
 
           throwIfAborted(signal);
           if (exactDimensions && !mixedAudioBuf) {
-            finalBlob = new Blob([videoOnlyBytes.slice().buffer], {
+            finalBlob = new Blob([toExactArrayBuffer(videoOnlyBytes)], {
               type: "video/mp4",
             });
             videoOnlyBytes = null;
@@ -2487,7 +2489,7 @@ export async function renderVideoToMp4(
             packet = null;
             if (isAbortError(muxErr)) throw muxErr;
             if (!hadAudio && videoOnlyBytes) {
-              finalBlob = new Blob([videoOnlyBytes.slice().buffer], {
+              finalBlob = new Blob([toExactArrayBuffer(videoOnlyBytes)], {
                 type: "video/mp4",
               });
               videoOnlyBytes = null;
@@ -2504,23 +2506,7 @@ export async function renderVideoToMp4(
     if (!finalBlob) {
       // Ensure HTMLVideoElement exists for MediaRecorder fallback
       if (!hiddenVideo && videoUrl) {
-        const v = document.createElement("video");
-        v.src = videoUrl;
-        v.crossOrigin = "anonymous";
-        v.muted = true;
-        v.playsInline = true;
-        v.preload = "auto";
-        await new Promise<void>((resolve, reject) => {
-          const onReady = () => {
-            v.removeEventListener("canplay", onReady);
-            v.removeEventListener("loadeddata", onReady);
-            resolve();
-          };
-          v.addEventListener("canplay", onReady, { once: true });
-          v.addEventListener("loadeddata", onReady, { once: true });
-          v.onerror = () => reject(new Error("Cannot load video for export"));
-        });
-        hiddenVideo = v;
+        hiddenVideo = await loadVideoElementReady(videoUrl, signal, 15000);
       }
 
       const AudioCtx =
@@ -2528,6 +2514,8 @@ export async function renderVideoToMp4(
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       const audioCtx = new AudioCtx();
+      let canvasStreamRef: MediaStream | null = null;
+      let recorderRef: MediaRecorder | null = null;
       try {
         await audioCtx.resume().catch(() => {});
         const dest = audioCtx.createMediaStreamDestination();
@@ -2538,10 +2526,16 @@ export async function renderVideoToMp4(
 
         if (!preMixedAudio) {
           if (useBgmOnly && bgmAudioUrl) {
-            const bgmArr = await (await fetch(bgmAudioUrl, { signal })).arrayBuffer();
-            bgmDecoded =
-              tryDecodePcmWavDirect(audioCtx, new Uint8Array(bgmArr)) ||
-              (await audioCtx.decodeAudioData(bgmArr));
+            try {
+              const bgmResp = await fetch(bgmAudioUrl, { signal });
+              if (!bgmResp.ok) throw new Error(`BGM fetch failed (${bgmResp.status})`);
+              const bgmArr = await bgmResp.arrayBuffer();
+              bgmDecoded =
+                tryDecodePcmWavDirect(audioCtx, new Uint8Array(bgmArr)) ||
+                (await audioCtx.decodeAudioData(bgmArr));
+            } catch (err) {
+              if (isAbortError(err)) throw err;
+            }
           }
 
           const sortedDubs = [...dubbedCues]
@@ -2552,20 +2546,26 @@ export async function renderVideoToMp4(
             await Promise.all(
               sortedDubs.map(async (cue) => {
                 throwIfAborted(signal);
-                if (!cue.dubAudioBase64) return null;
-                const bin = atob(cue.dubAudioBase64);
-                const bytes = new Uint8Array(bin.length);
-                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                const rawBuf =
-                  tryDecodePcmWavDirect(audioCtx, bytes) ||
-                  (await audioCtx.decodeAudioData(bytes.buffer.slice(0)));
-                const audioBuf = trimAudioBufferSilence(audioCtx, rawBuf);
-                const cueDur = Math.max(0.4, cue.endSec - cue.startSec);
-                const rate =
-                  !preserveSteadyPace && cue.fitToCue && audioBuf.duration > 0
-                    ? Math.min(1.42, Math.max(0.92, audioBuf.duration / cueDur))
-                    : 1.0;
-                return { cue, buf: audioBuf, rate };
+                try {
+                  const bytes = decodeBase64AudioBytes(cue.dubAudioBase64);
+                  if (!bytes) return null;
+                  const rawBuf =
+                    tryDecodePcmWavDirect(audioCtx, bytes) ||
+                    (await audioCtx.decodeAudioData(toExactArrayBuffer(bytes).slice(0)));
+                  const audioBuf = trimAudioBufferSilence(audioCtx, rawBuf);
+                  const timing = normalizeCuePlaybackTiming({
+                    startSec: cue.startSec,
+                    endSec: cue.endSec,
+                    audioDurationSec: audioBuf.duration,
+                    totalDurationSec: totalDuration,
+                    fitToCue: cue.fitToCue,
+                    preserveSteadyPace,
+                  });
+                  if (!timing) return null;
+                  return { cue, buf: audioBuf, rate: timing.rate };
+                } catch {
+                  return null;
+                }
               })
             )
           ).filter((item): item is NonNullable<typeof item> => Boolean(item));
@@ -2590,16 +2590,18 @@ export async function renderVideoToMp4(
             hiddenVideo.muted = true;
           } else if (!useBgmOnly || !bgmAudioUrl) {
             hiddenVideo.muted = false;
-            hiddenVideo.volume = Math.min(1, Math.max(0, originalVolume));
+            // Keep element volume at 1.0 because origGain below applies originalVolume (avoids originalVolume^2 bug)
+            hiddenVideo.volume = 1.0;
             const mediaSrc = audioCtx.createMediaElementSource(hiddenVideo);
             const origGain = audioCtx.createGain();
-            origGain.gain.value = originalVolume;
+            origGain.gain.value = Math.max(0, Math.min(1, originalVolume));
             mediaSrc.connect(origGain).connect(fallbackMasterLimiter);
             fallbackOrigGain = origGain;
           }
         }
 
         const canvasStream = canvas.captureStream(fps);
+        canvasStreamRef = canvasStream;
         const combinedStream = new MediaStream([
           ...canvasStream.getVideoTracks(),
           ...dest.stream.getAudioTracks(),
@@ -2619,6 +2621,7 @@ export async function renderVideoToMp4(
           mimeType,
           videoBitsPerSecond: targetBitrate,
         });
+        recorderRef = recorder;
         const chunks: BlobPart[] = [];
         recorder.ondataavailable = (ev) => {
           if (ev.data.size > 0) chunks.push(ev.data);
@@ -2628,7 +2631,6 @@ export async function renderVideoToMp4(
         });
 
         drawSceneAtTime(0);
-        recorder.start(250);
         if (hiddenVideo) {
           hiddenVideo.currentTime = 0;
           try {
@@ -2647,6 +2649,7 @@ export async function renderVideoToMp4(
           loadedAdVideo.playbackRate = 1.0;
           await loadedAdVideo.play().catch(() => {});
         }
+        recorder.start(250);
 
         const syncAudioOrigin =
           audioCtx.currentTime - (hiddenVideo ? hiddenVideo.currentTime : 0);
@@ -2748,7 +2751,9 @@ export async function renderVideoToMp4(
 
         if (hiddenVideo) hiddenVideo.pause();
         if (loadedAdVideo) loadedAdVideo.pause();
-        recorder.stop();
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
         let recordedBlob: Blob | null = await donePromise;
         chunks.length = 0;
 
@@ -2787,6 +2792,22 @@ export async function renderVideoToMp4(
           recordedBlob = null;
         }
       } finally {
+        if (recorderRef && recorderRef.state !== "inactive") {
+          try {
+            recorderRef.stop();
+          } catch {
+            // ignore
+          }
+        }
+        if (canvasStreamRef) {
+          for (const track of canvasStreamRef.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          }
+        }
         if (hiddenVideo) hiddenVideo.pause();
         if (loadedAdVideo) loadedAdVideo.pause();
         await audioCtx.close().catch(() => {});

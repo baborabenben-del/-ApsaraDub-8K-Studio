@@ -9,102 +9,83 @@ export interface KhmerV3ProsodyProfile {
   tempo: number;
   pauseAfterMs: number;
   warmthGainDb: number;
-  airGainDb: number;
   volumeGainDb: number;
-  reverbWet: number;
 }
 
 interface EmotionProsodyBase {
   pitchSemitones: number;
   tempo: number;
   warmthGainDb: number;
-  airGainDb: number;
   volumeGainDb: number;
-  reverbWet: number;
 }
 
 const EMOTION_PROSODY: Record<string, EmotionProsodyBase> = {
   natural: {
     pitchSemitones: 0.35,
     tempo: 0.97,
-    warmthGainDb: 1.9,
-    airGainDb: 2.3,
+    warmthGainDb: 1.8,
     volumeGainDb: 0.0,
-    reverbWet: 0.042,
   },
   happy_laugh: {
-    pitchSemitones: 0.8,
-    tempo: 1.03,
+    pitchSemitones: 0.85,
+    tempo: 1.04,
     warmthGainDb: 1.4,
-    airGainDb: 3.0,
     volumeGainDb: 0.7,
-    reverbWet: 0.048,
   },
   comedic_funny: {
-    pitchSemitones: 0.65,
-    tempo: 1.05,
+    pitchSemitones: 0.72,
+    tempo: 1.06,
     warmthGainDb: 1.2,
-    airGainDb: 2.6,
     volumeGainDb: 0.5,
-    reverbWet: 0.04,
   },
   empathetic_comfort: {
     pitchSemitones: 0.25,
     tempo: 0.92,
-    warmthGainDb: 2.6,
-    airGainDb: 2.6,
-    volumeGainDb: -0.7,
-    reverbWet: 0.055,
+    warmthGainDb: 2.3,
+    volumeGainDb: -0.5,
   },
   whisper_secret: {
     pitchSemitones: 0.15,
-    tempo: 0.91,
-    warmthGainDb: 1.1,
-    airGainDb: 3.4,
-    volumeGainDb: -2.4,
-    reverbWet: 0.058,
+    tempo: 0.92,
+    warmthGainDb: 1.6,
+    volumeGainDb: -1.6,
   },
   sad_tearful: {
     pitchSemitones: -0.45,
     tempo: 0.9,
-    warmthGainDb: 2.4,
-    airGainDb: 1.2,
-    volumeGainDb: -0.9,
-    reverbWet: 0.056,
+    warmthGainDb: 2.2,
+    volumeGainDb: -0.7,
   },
   crying_sobbing: {
     pitchSemitones: -0.55,
     tempo: 0.88,
-    warmthGainDb: 2.2,
-    airGainDb: 1.0,
-    volumeGainDb: -1.1,
-    reverbWet: 0.06,
+    warmthGainDb: 2.0,
+    volumeGainDb: -0.8,
   },
   angry_intense: {
-    pitchSemitones: 0.2,
-    tempo: 1.07,
-    warmthGainDb: 1.0,
-    airGainDb: 1.6,
-    volumeGainDb: 1.3,
-    reverbWet: 0.032,
+    pitchSemitones: 0.25,
+    tempo: 1.08,
+    warmthGainDb: 1.2,
+    volumeGainDb: 1.2,
   },
   stern_firm: {
     pitchSemitones: -0.25,
     tempo: 0.96,
-    warmthGainDb: 2.1,
-    airGainDb: 1.2,
+    warmthGainDb: 2.0,
     volumeGainDb: 0.5,
-    reverbWet: 0.036,
   },
   surprised_gasp: {
-    pitchSemitones: 0.95,
-    tempo: 1.04,
-    warmthGainDb: 1.0,
-    airGainDb: 2.9,
+    pitchSemitones: 0.98,
+    tempo: 1.05,
+    warmthGainDb: 1.2,
     volumeGainDb: 0.7,
-    reverbWet: 0.045,
   },
 };
+
+const KHMER_QUESTION_PARTICLES = /(?:មែនទេ|ទេ|អី|ឬនៅ|ឯណា|យ៉ាងណា|ហ្នឹង|មែនអី)$/;
+const KHMER_SOFT_AFFECTIONATE_PARTICLES = /(?:ណា|ចុះ|ផង|សិន|អើយ|ម្ចាស់|បង|អូន|កូន)$/;
+const KHMER_VIVID_EMPHASIS_PARTICLES = /(?:ណាស់|ដាច់ខាត|អស្ចារ្យ|ពិតមែន|ឡើយ|មែនហើយ)$/;
+const KHMER_TENDER_TRAILING_PARTICLES = /(?:ទៅហើយ|ម្នាក់ឯង|ប៉ុណ្ណោះ|ទៀតទេ)$/;
 
 function isKhmerCombiningOrDependent(ch: string): boolean {
   if (!ch) return false;
@@ -120,14 +101,17 @@ function semitonesToRatio(semitones: number): number {
   return Math.pow(2, semitones / 12);
 }
 
+function stripTrailingPunctuation(text: string): string {
+  return text.replace(/[។៕៖!?…,;\s]+$/g, "").trim();
+}
+
 /**
- * Splits Khmer dialogue into natural breath phrases along punctuation while
- * preserving ending punctuation so each clause gets realistic rise-and-fall
- * intonation and breath pause duration.
+ * Splits Khmer dialogue into natural phrases along punctuation (and space
+ * boundaries when long) while preserving ending marks for smooth intonation.
  */
 export function splitKhmerPhrasesWithContours(
   rawText: string,
-  maxChars = 115
+  maxChars = 72
 ): KhmerV3PhraseSegment[] {
   const preClean = String(rawText || "")
     .replace(/<[^>]+>/g, " ")
@@ -196,10 +180,11 @@ export function splitKhmerPhrasesWithContours(
 }
 
 /**
- * Computes subtle, natural female Khmer intonation (`លើកដាក់សំឡេង`), pacing,
- * warmth, and pause timing for a phrase without distorting formant quality.
+ * Computes clean, soft, lively female Khmer intonation (`លើកដាក់សំឡេង ទន់ភ្លន់ ស្អាត`)
+ * with zero added breath noise or high-frequency hiss.
  */
 export function computeKhmerV3ChunkProsody(params: {
+  text?: string;
   emotion?: string;
   preset?: string;
   breathLevel?: string;
@@ -211,121 +196,124 @@ export function computeKhmerV3ChunkProsody(params: {
   const emotionKey = String(params.emotion || "natural").trim().toLowerCase();
   const base = EMOTION_PROSODY[emotionKey] || EMOTION_PROSODY.natural;
   const presetKey = String(params.preset || "storyteller").trim().toLowerCase();
-  const breathKey = String(params.breathLevel || "natural").trim().toLowerCase();
   const punct = String(params.endPunctuation || "").trim();
+  const cleanPhrase = stripTrailingPunctuation(String(params.text || ""));
 
   let pitch = base.pitchSemitones;
   let tempo = base.tempo;
   let pauseAfterMs = 170;
-  let airGainDb = base.airGainDb;
   let warmthGainDb = base.warmthGainDb;
   let volumeGainDb = base.volumeGainDb;
-  let reverbWet = base.reverbWet;
 
-  // Sweet storytelling / romance preset nuance
   if (presetKey === "storyteller" || presetKey === "warm") {
-    warmthGainDb += 0.35;
-    airGainDb += 0.25;
+    warmthGainDb += 0.25;
   } else if (presetKey === "sweet" || presetKey === "gentle" || presetKey === "romance") {
-    pitch += 0.22;
+    pitch += 0.24;
     tempo -= 0.02;
-    warmthGainDb += 0.45;
-    airGainDb += 0.4;
-    reverbWet += 0.008;
+    warmthGainDb += 0.35;
   } else if (presetKey === "dramatic" || presetKey === "cinema") {
-    tempo -= 0.03;
-    warmthGainDb += 0.4;
-    reverbWet += 0.01;
+    tempo -= 0.025;
+    warmthGainDb += 0.3;
   }
 
-  // Breath air nuance
-  if (breathKey === "breathy" || breathKey === "soft" || breathKey === "heavy") {
-    airGainDb += 0.65;
-    reverbWet += 0.008;
-  } else if (breathKey === "clean" || breathKey === "crisp") {
-    airGainDb -= 0.3;
-    reverbWet -= 0.01;
+  // Khmer expressive particle nuances
+  if (cleanPhrase) {
+    if (KHMER_QUESTION_PARTICLES.test(cleanPhrase) && punct !== "។") {
+      pitch += 0.3;
+    }
+    if (KHMER_SOFT_AFFECTIONATE_PARTICLES.test(cleanPhrase)) {
+      pitch += 0.2;
+      warmthGainDb += 0.2;
+      tempo -= 0.015;
+    }
+    if (KHMER_VIVID_EMPHASIS_PARTICLES.test(cleanPhrase)) {
+      pitch += 0.22;
+      tempo += 0.02;
+      volumeGainDb += 0.3;
+    }
+    if (KHMER_TENDER_TRAILING_PARTICLES.test(cleanPhrase)) {
+      pitch -= 0.16;
+      tempo -= 0.02;
+    }
   }
 
   // Phrase-ending melodic contour (លើកដាក់សំឡេង)
   if (punct === "?") {
-    pitch += 0.48;
-    pauseAfterMs = 260;
+    pitch += 0.6;
+    tempo += 0.015;
+    pauseAfterMs = 250;
   } else if (punct === "!") {
-    pitch += 0.26;
-    tempo += 0.02;
+    pitch += 0.38;
+    tempo += 0.03;
     volumeGainDb += 0.45;
-    pauseAfterMs = 215;
+    pauseAfterMs = 210;
   } else if (punct === "…") {
-    pitch -= 0.22;
+    pitch -= 0.26;
     tempo -= 0.04;
-    pauseAfterMs = 310;
+    pauseAfterMs = 290;
   } else if (punct === "," || punct === ";" || punct === "៖") {
-    pitch += 0.18;
-    pauseAfterMs = 115;
+    pitch += 0.22;
+    pauseAfterMs = 120;
   } else if (punct === "។" || punct === "៕") {
-    pitch -= 0.18;
+    pitch -= 0.2;
     pauseAfterMs = 225;
   }
 
   // Gentle conversational arc across multi-clause utterances
   if (params.totalChunks >= 2) {
+    const pos = params.chunkIndex / Math.max(1, params.totalChunks - 1);
     if (params.chunkIndex === 0) {
-      pitch += 0.14;
+      pitch += 0.18;
     } else if (params.chunkIndex === params.totalChunks - 1 && punct !== "?") {
-      pitch -= 0.16;
-    } else if (params.chunkIndex % 2 === 1) {
-      pitch += 0.08;
+      pitch -= 0.2;
+      tempo -= 0.015;
+    } else {
+      pitch += Math.sin(pos * Math.PI) * 0.18 + (params.chunkIndex % 2 === 1 ? 0.12 : -0.06);
     }
   }
 
   const speedMult = clamp(Number(params.speedRate) || 1.0, 0.78, 1.32);
-  const clampedPitch = clamp(pitch, -1.2, 1.5);
-  const clampedTempo = clamp(tempo * speedMult, 0.84, 1.18);
+  const clampedPitch = clamp(pitch, -1.25, 1.65);
+  const clampedTempo = clamp(tempo * speedMult, 0.85, 1.18);
 
   return {
     pitchSemitones: Number(clampedPitch.toFixed(3)),
     pitchRatio: Number(semitonesToRatio(clampedPitch).toFixed(4)),
     tempo: Number(clampedTempo.toFixed(3)),
-    pauseAfterMs: Math.round(clamp(pauseAfterMs, 70, 360)),
-    warmthGainDb: Number(clamp(warmthGainDb, 0, 3.6).toFixed(2)),
-    airGainDb: Number(clamp(airGainDb, 0, 4.2).toFixed(2)),
-    volumeGainDb: Number(clamp(volumeGainDb, -4.0, 2.5).toFixed(2)),
-    reverbWet: Number(clamp(reverbWet, 0.015, 0.075).toFixed(3)),
+    pauseAfterMs: Math.round(clamp(pauseAfterMs, 75, 340)),
+    warmthGainDb: Number(clamp(warmthGainDb, 0, 2.8).toFixed(2)),
+    volumeGainDb: Number(clamp(volumeGainDb, -3.0, 2.0).toFixed(2)),
   };
 }
 
 /**
- * Builds the FFmpeg per-chunk formant-preserving pitch & tempo filter.
+ * Builds the FFmpeg per-chunk formant-preserving pitch & tempo filter with smooth
+ * transients for clean, natural female voice articulation.
  */
 export function buildKhmerV3ChunkProsodyFilter(
   profile: KhmerV3ProsodyProfile
 ): string {
-  return `rubberband=tempo=${profile.tempo.toFixed(3)}:pitch=${profile.pitchRatio.toFixed(4)}:formant=preserved`;
+  return `rubberband=tempo=${profile.tempo.toFixed(3)}:pitch=${profile.pitchRatio.toFixed(4)}:formant=preserved:transients=smooth`;
 }
 
 /**
- * Builds the silky, warm studio mastering chain tailored for female Khmer VITS voices:
- * gentle chest warmth, reduced metallic upper-mid resonance, airy sweetness, smooth
- * dynamics, barely-there intimate studio room air, and protective peak limiting.
+ * Builds a clean, warm, zero-hiss studio mastering chain for Khmer TTS v3:
+ * gentle low-mid warmth, softened harshness, smooth compression, zero added
+ * breath noise, zero treble hiss, and zero echo.
  */
 export function buildKhmerV3MasteringFilterChain(
   profile: KhmerV3ProsodyProfile
 ): string {
-  const wet2 = Math.max(0.01, Number((profile.reverbWet * 0.55).toFixed(3)));
   const filters = [
     "highpass=f=70",
-    "lowpass=f=11200",
-    `equalizer=f=240:width_type=q:w=1.2:g=${profile.warmthGainDb.toFixed(2)}`,
-    "equalizer=f=3200:width_type=q:w=2.0:g=-1.80",
-    "equalizer=f=5400:width_type=q:w=1.6:g=1.40",
-    `treble=g=${profile.airGainDb.toFixed(2)}:f=8000`,
-    "acompressor=threshold=-21dB:ratio=2.1:attack=16:release=145:makeup=1.5",
-    `aecho=0.88:0.86:19|31:${profile.reverbWet.toFixed(3)}|${wet2.toFixed(3)}`,
+    "lowpass=f=10800",
+    `equalizer=f=230:width_type=q:w=1.2:g=${profile.warmthGainDb.toFixed(2)}`,
+    "equalizer=f=3100:width_type=q:w=2.0:g=-1.50",
+    "acompressor=threshold=-22dB:ratio=1.9:attack=20:release=160:makeup=1.2",
   ];
   if (Math.abs(profile.volumeGainDb) >= 0.1) {
     filters.push(`volume=${profile.volumeGainDb.toFixed(2)}dB`);
   }
-  filters.push("alimiter=limit=0.92:attack=4:release=40");
+  filters.push("alimiter=limit=0.92:attack=5:release=50:level=disabled");
   return filters.join(",");
 }

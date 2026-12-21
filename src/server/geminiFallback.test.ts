@@ -61,6 +61,13 @@ test("detects per-model FreeTier 429 daily quota error and extracts model name",
   assert.equal(extractQuotaModelName(SAMPLE_HYDROGEN_429_ERR), "gemini-4-hydrogen");
 });
 
+test("detects generic 'Rate exceeded.' and 'Too many requests' errors for graceful fallback", () => {
+  assert.equal(isQuotaOrUnavailableError(new Error("Rate exceeded.")), true);
+  assert.equal(shouldFallbackFromGeminiTtsError(new Error("Rate exceeded.")), true);
+  assert.equal(isQuotaOrUnavailableError(new Error("Too many requests")), true);
+  assert.equal(isQuotaOrUnavailableError(new Error("Rate limit reached")), true);
+});
+
 test("detects 403 project free-tier unavailable as quota/unavailable (not invalid auth) and falls back immediately to Keyless", async () => {
   assert.equal(isProjectTierUnavailableError(SAMPLE_PROJECT_FREE_TIER_403_ERR), true);
   assert.equal(isAuthKeyError(SAMPLE_PROJECT_FREE_TIER_403_ERR), false);

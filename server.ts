@@ -1674,19 +1674,39 @@ async function sendValidatedFileStream(
     res.setHeader("Content-Disposition", disposition);
   }
   await new Promise<void>((resolve, reject) => {
+    let settled = false;
     const stream = fs.createReadStream(filePath);
-    const cleanup = () => {
-      stream.destroy();
+    const detach = () => {
+      res.removeListener("close", onResClose);
+      res.removeListener("error", onResError);
+      stream.removeListener("error", onStreamError);
+      stream.removeListener("end", onStreamEnd);
     };
-    res.once("close", cleanup);
-    stream.on("error", (err) => {
-      res.removeListener("close", cleanup);
-      reject(err);
-    });
-    stream.on("end", () => {
-      res.removeListener("close", cleanup);
+    const finishOk = () => {
+      if (settled) return;
+      settled = true;
+      detach();
       resolve();
-    });
+    };
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      detach();
+      stream.destroy();
+      reject(err);
+    };
+    const onResClose = () => {
+      stream.destroy();
+      finishOk();
+    };
+    const onResError = (err: Error) => finishErr(err);
+    const onStreamError = (err: Error) => finishErr(err);
+    const onStreamEnd = () => finishOk();
+
+    res.once("close", onResClose);
+    res.once("error", onResError);
+    stream.once("error", onStreamError);
+    stream.once("end", onStreamEnd);
     stream.pipe(res);
   });
 }
@@ -2189,7 +2209,7 @@ function isTransientError(err: unknown): boolean {
     return false;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  return /500|INTERNAL|503|UNAVAILABLE|high demand|429|RESOURCE_EXHAUSTED|502|504|DEADLINE_EXCEEDED|timeout|timed out|ETIMEDOUT|ECONNRESET|EPIPE|fetch failed|network|socket|UND_ERR|SyntaxError|JSON/i.test(
+  return /500|INTERNAL|503|UNAVAILABLE|high demand|429|RESOURCE_EXHAUSTED|rate\s*exceeded|rate\s*limit|too many requests|502|504|DEADLINE_EXCEEDED|timeout|timed out|ETIMEDOUT|ECONNRESET|EPIPE|fetch failed|network|socket|UND_ERR|SyntaxError|JSON/i.test(
     msg
   );
 }
@@ -2342,7 +2362,7 @@ function parseFriendlyApiError(err: unknown): {
         "ម៉ាស៊ីន AI ចំណាយពេលលើសកំណត់ (504 Deadline Exceeded) — សូមព្យាយាមម្តងទៀត ឬបន្ថយទំហំវីដេអូ។",
     };
   }
-  if (code === 429 || /429|RESOURCE_EXHAUSTED/i.test(raw)) {
+  if (code === 429 || /429|RESOURCE_EXHAUSTED|rate\s*exceeded|rate\s*limit|too many requests/i.test(raw)) {
     return {
       statusCode: 429,
       message:
@@ -6269,7 +6289,7 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
       : VOXCPM2_KHMER_DEFAULT_MODEL;
 
     const cacheKey = JSON.stringify([
-      "v8-v3-sweet-prosody",
+      "v10-v3-clean-soft",
       rawInputText,
       effectiveVoiceName,
       sampleUrl,
@@ -6784,7 +6804,7 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
             job?.geminiTtsModel || geminiTtsModel || ""
           );
           const sig = JSON.stringify([
-            "v8-v3-sweet-prosody",
+            "v10-v3-clean-soft",
             String(job?.text || "").trim(),
             job?.voiceName || "",
             job?.sampleUrl || "",

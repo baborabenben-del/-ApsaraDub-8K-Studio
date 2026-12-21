@@ -7,7 +7,7 @@ import {
   splitKhmerPhrasesWithContours,
 } from "./khmerTtsV3Prosody.ts";
 
-test("splits Khmer dialogue on punctuation and preserves ending marks for intonation", () => {
+test("splits Khmer dialogue into clean phrases while preserving ending marks", () => {
   const segs = splitKhmerPhrasesWithContours(
     "យប់ជ្រៅដល់ម្ល៉ឹងហើយ, ហេតុអ្វីលោកមេទ័ពនៅឈរតែម្នាក់ឯង? ខ្ញុំបារម្ភណាស់។"
   );
@@ -19,24 +19,28 @@ test("splits Khmer dialogue on punctuation and preserves ending marks for intona
 
 test("lifts pitch on questions and softens/lowers pitch on sad or falling endings", () => {
   const question = computeKhmerV3ChunkProsody({
+    text: "លោកទៅណាមែនទេ?",
     emotion: "natural",
     endPunctuation: "?",
     chunkIndex: 0,
     totalChunks: 2,
   });
   const statement = computeKhmerV3ChunkProsody({
+    text: "ខ្ញុំទៅផ្ទះហើយ។",
     emotion: "natural",
     endPunctuation: "។",
     chunkIndex: 1,
     totalChunks: 2,
   });
   const sad = computeKhmerV3ChunkProsody({
+    text: "កុំភ័យណា…",
     emotion: "sad_tearful",
     endPunctuation: "…",
     chunkIndex: 0,
     totalChunks: 1,
   });
   const happy = computeKhmerV3ChunkProsody({
+    text: "អស្ចារ្យណាស់!",
     emotion: "happy_laugh",
     endPunctuation: "!",
     chunkIndex: 0,
@@ -47,14 +51,13 @@ test("lifts pitch on questions and softens/lowers pitch on sad or falling ending
   assert.ok(happy.pitchSemitones > sad.pitchSemitones);
   assert.ok(happy.tempo > sad.tempo);
   assert.ok(sad.pauseAfterMs >= 260);
-  assert.ok(question.pitchRatio > 1.0);
 });
 
-test("generates valid formant-preserving rubberband and warm mastering filter strings", () => {
+test("builds a clean zero-hiss zero-echo mastering chain with smooth intonation", () => {
   const profile = computeKhmerV3ChunkProsody({
+    text: "កុំបារម្ភអីណា",
     emotion: "empathetic_comfort",
-    preset: "storyteller",
-    breathLevel: "breathy",
+    preset: "sweet",
     endPunctuation: "។",
     chunkIndex: 0,
     totalChunks: 1,
@@ -62,10 +65,10 @@ test("generates valid formant-preserving rubberband and warm mastering filter st
   const chunkAf = buildKhmerV3ChunkProsodyFilter(profile);
   const masterAf = buildKhmerV3MasteringFilterChain(profile);
 
-  assert.match(chunkAf, /^rubberband=tempo=.*:pitch=.*:formant=preserved$/);
-  assert.match(masterAf, /equalizer=f=240/);
-  assert.match(masterAf, /treble=g=/);
-  assert.match(masterAf, /acompressor=/);
-  assert.match(masterAf, /aecho=/);
+  assert.match(chunkAf, /transients=smooth$/);
+  assert.match(masterAf, /lowpass=f=10800/);
+  assert.match(masterAf, /equalizer=f=230/);
+  assert.doesNotMatch(masterAf, /treble=/);
+  assert.doesNotMatch(masterAf, /aecho=/);
   assert.match(masterAf, /alimiter=/);
 });
