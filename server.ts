@@ -6269,7 +6269,7 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
       : VOXCPM2_KHMER_DEFAULT_MODEL;
 
     const cacheKey = JSON.stringify([
-      "v7-mms-official",
+      "v8-v3-sweet-prosody",
       rawInputText,
       effectiveVoiceName,
       sampleUrl,
@@ -6605,7 +6605,12 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
 
         const localRes =
           targetLocalEngine === "khmer-tts-v3"
-            ? await synthesizeWithKhmerTtsV3({ text: localInputText })
+            ? await synthesizeWithKhmerTtsV3({
+                text: localInputText,
+                emotion: neuralOverride.emotion,
+                preset: neuralOverride.preset,
+                breathLevel: neuralOverride.breathLevel,
+              })
             : await synthesizeWithMmsTtsKhmer({ text: localInputText });
         if (hasAudibleWavSignal(localRes.wavBuffer)) {
           wavBuffer = localRes.wavBuffer;
@@ -6779,7 +6784,7 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
             job?.geminiTtsModel || geminiTtsModel || ""
           );
           const sig = JSON.stringify([
-            "v7-mms-official",
+            "v8-v3-sweet-prosody",
             String(job?.text || "").trim(),
             job?.voiceName || "",
             job?.sampleUrl || "",

@@ -4,6 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import * as ort from "onnxruntime-node";
+import {
+  buildKhmerV3ChunkProsodyFilter,
+  buildKhmerV3MasteringFilterChain,
+  computeKhmerV3ChunkProsody,
+  splitKhmerPhrasesWithContours,
+  type KhmerV3ProsodyProfile,
+} from "./khmerTtsV3Prosody.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -496,6 +503,75 @@ async function upsampleV3To48kWav(
   }
 }
 
+async function renderExpressiveV3To48kWav(
+  parts: Array<{ pcm: Float32Array; profile: KhmerV3ProsodyProfile }>,
+  sourceRate: number
+): Promise<Buffer> {
+  const masterProfile = parts[0].profile;
+  const masterChain = buildKhmerV3MasteringFilterChain(masterProfile);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "apsaradub-v3-"));
+  const outPath = path.join(tmpDir, "v3_48k.wav");
+
+  try {
+    const inputArgs: string[] = [];
+    const filterStages: string[] = [];
+    const concatInputs: string[] = [];
+
+    for (let i = 0; i < parts.length; i++) {
+      const partPath = path.join(tmpDir, `chunk_${i}.wav`);
+      fs.writeFileSync(partPath, encodeFloat32V3ToMono16Wav(parts[i].pcm, sourceRate));
+      inputArgs.push("-i", partPath);
+
+      const chunkDur = Math.max(0.05, parts[i].pcm.length / sourceRate);
+      const fadeOutStart = Math.max(0.01, chunkDur - 0.012);
+      const prosodyAf = buildKhmerV3ChunkProsodyFilter(parts[i].profile);
+      const padSec =
+        i < parts.length - 1 ? (parts[i].profile.pauseAfterMs / 1000).toFixed(3) : "0.000";
+      const stageOut = `[p${i}]`;
+      const extraPad = i < parts.length - 1 ? `,apad=pad_dur=${padSec}` : "";
+      filterStages.push(
+        `[${i}:a]afade=t=in:st=0:d=0.010,afade=t=out:st=${fadeOutStart.toFixed(3)}:d=0.012,${prosodyAf}${extraPad}${stageOut}`
+      );
+      concatInputs.push(stageOut);
+    }
+
+    const filterComplex =
+      parts.length === 1
+        ? `${filterStages[0].replace(/\[p0\]$/, "")},${masterChain}[outa]`
+        : `${filterStages.join(";")};${concatInputs.join("")}concat=n=${parts.length}:v=0:a=1,${masterChain}[outa]`;
+
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        ...inputArgs,
+        "-filter_complex",
+        filterComplex,
+        "-map",
+        "[outa]",
+        "-ar",
+        String(KHMER_TTS_V3_OUTPUT_SAMPLE_RATE),
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        outPath,
+      ],
+      { timeout: 25000 }
+    );
+    return fs.readFileSync(outPath);
+  } catch {
+    const joined = concatFloat32V3WithPause(
+      parts.map((p) => p.pcm),
+      sourceRate,
+      masterProfile.pauseAfterMs
+    );
+    return upsampleV3To48kWav(joined, sourceRate, masterProfile.tempo);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export interface KhmerTtsV3SynthesizeResult {
   wavBuffer: Buffer;
   durationSec: number;
@@ -506,8 +582,9 @@ export interface KhmerTtsV3SynthesizeResult {
 }
 
 /**
- * Synthesizes female Khmer speech locally via `khmer_tts_v3.onnx`
- * (CC-BY-SA-4.0 · DDD-Cambodia / sengtha/khmer-tts-female-v2).
+ * Synthesizes warm, sweet, expressive female Khmer speech locally via `khmer_tts_v3.onnx`
+ * (CC-BY-SA-4.0 · DDD-Cambodia / sengtha/khmer-tts-female-v2) with formant-preserving
+ * phrase contours, punctuation-aware breath pauses, and broadcast vocal mastering.
  * Returns a broadcast-ready 48kHz 16-bit mono PCM WAV buffer.
  */
 export async function synthesizeWithKhmerTtsV3(params: {
@@ -515,20 +592,27 @@ export async function synthesizeWithKhmerTtsV3(params: {
   maxChunkChars?: number;
   pauseMs?: number;
   speedRate?: number;
+  emotion?: string;
+  preset?: string;
+  breathLevel?: string;
 }): Promise<KhmerTtsV3SynthesizeResult> {
-  const chunks = splitKhmerForV3(params.text, params.maxChunkChars ?? 170);
-  if (chunks.length === 0) {
+  const phraseSegments = splitKhmerPhrasesWithContours(
+    params.text,
+    params.maxChunkChars ?? 115
+  );
+  if (phraseSegments.length === 0) {
     throw new Error("មិនមានអត្ថបទសម្រាប់ Khmer TTS v3 ទេ។");
   }
 
   return runSerialized(async () => {
     const engine = await ensureKhmerTtsV3Loaded();
-    const waveParts: Float32Array[] = [];
+    const expressiveParts: Array<{ pcm: Float32Array; profile: KhmerV3ProsodyProfile }> = [];
     const xName = engine.inputNames[0] || "x";
     const lenName = engine.inputNames[1] || "x_lengths";
 
-    for (const chunkText of chunks) {
-      const tokenIds = tokenizeForKhmerTtsV3(chunkText, engine.meta);
+    for (let idx = 0; idx < phraseSegments.length; idx++) {
+      const seg = phraseSegments[idx];
+      const tokenIds = tokenizeForKhmerTtsV3(seg.text, engine.meta);
       if (tokenIds.length === 0) continue;
 
       const x = new ort.Tensor(
@@ -549,24 +633,31 @@ export async function synthesizeWithKhmerTtsV3(params: {
         rawData instanceof Float32Array
           ? rawData
           : Float32Array.from(rawData as ArrayLike<number>);
-      waveParts.push(f32);
+      const profile = computeKhmerV3ChunkProsody({
+        emotion: params.emotion,
+        preset: params.preset,
+        breathLevel: params.breathLevel,
+        endPunctuation: seg.endPunctuation,
+        chunkIndex: idx,
+        totalChunks: phraseSegments.length,
+        speedRate: params.speedRate ?? 1.0,
+      });
+      if (typeof params.pauseMs === "number" && Number.isFinite(params.pauseMs)) {
+        profile.pauseAfterMs = Math.max(60, Math.min(400, Math.round(params.pauseMs)));
+      }
+      expressiveParts.push({ pcm: f32, profile });
     }
 
-    if (waveParts.length === 0) {
+    if (expressiveParts.length === 0) {
       throw new Error("Khmer TTS v3 មិនបានបង្កើតរលកសំឡេងទេ។");
     }
 
-    const joined = concatFloat32V3WithPause(
-      waveParts,
-      engine.sampleRate,
-      params.pauseMs ?? 160
+    const wavBuffer = await renderExpressiveV3To48kWav(
+      expressiveParts,
+      engine.sampleRate
     );
-    const wavBuffer = await upsampleV3To48kWav(
-      joined,
-      engine.sampleRate,
-      params.speedRate ?? 1.0
-    );
-    const durationSec = joined.length / engine.sampleRate;
+    const totalSamples = Math.max(0, Math.floor((wavBuffer.length - 44) / 2));
+    const durationSec = totalSamples / KHMER_TTS_V3_OUTPUT_SAMPLE_RATE;
 
     return {
       wavBuffer,
@@ -574,7 +665,7 @@ export async function synthesizeWithKhmerTtsV3(params: {
       engineUsed: "khmer-tts-v3",
       license: KHMER_TTS_V3_LICENSE,
       attribution: KHMER_TTS_V3_ATTRIBUTION,
-      chunksSynthesized: waveParts.length,
+      chunksSynthesized: expressiveParts.length,
     };
   });
 }
