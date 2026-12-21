@@ -10,7 +10,16 @@ export type DubEngine =
   | "voxcpm2"
   | "gemini-tts"
   | "mms-tts-khm"
-  | "khmer-tts-v3";
+  | "khmer-tts-v3"
+  | "mms-v3-combo";
+export {
+  formatMmsV3TargetLabel,
+  isLocalOnnxDubEngine,
+  MMS_V3_COMBO_ENGINE_ID,
+  MMS_V3_COMBO_LABEL,
+  resolveMmsV3TargetEngine,
+  type LocalOnnxEngineId,
+} from "../utils/mmsV3Combo";
 export {
   DEFAULT_NEURAL_STEADY_STYLE,
   DEFAULT_NEURAL_VOICE_GENDER_MODE,

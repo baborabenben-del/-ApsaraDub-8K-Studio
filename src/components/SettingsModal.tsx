@@ -763,6 +763,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => onChangeDubEngine("mms-v3-combo")}
+                      className={`col-span-2 sm:col-span-3 px-2 py-2 rounded-md border text-xs font-semibold whitespace-nowrap transition-colors ${
+                        dubEngine === "mms-v3-combo"
+                          ? "bg-gradient-to-r from-emerald-500/30 to-fuchsia-500/30 border-emerald-400/70 text-white"
+                          : "bg-[#0B0E14] border-white/10 text-slate-300 hover:text-white"
+                      }`}
+                    >
+                      MMS-TTS ខ្មែរ + Khmer TTS v3 (ប្រុស + ស្រី)
+                    </button>
                   </div>
                   {dubEngine === "edge" && (
                     <div className="p-2.5 rounded-md bg-emerald-500/[0.08] border border-emerald-400/35 space-y-2">
@@ -831,6 +842,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ? "ម៉ាស៊ីនសំឡេង MMS-TTS ខ្មែរ (ONNX Local · 48kHz)"
                       : dubEngine === "khmer-tts-v3"
                       ? "ម៉ាស៊ីនសំឡេងស្រី Khmer TTS v3 (ONNX Local · 48kHz)"
+                      : dubEngine === "mms-v3-combo"
+                      ? "តួប្រុស → MMS-TTS ខ្មែរ · តួស្រី → Khmer TTS v3 (ONNX Local · 48kHz)"
                       : dubEngine === "edge"
                       ? `Neural ខ្មែរ · ${getNeuralVoiceGenderMeta(neuralGenderMode).label}`
                       : repoSyncFeedback || `ប្រភពសំឡេង៖ ${syncedRepoSlug}`}

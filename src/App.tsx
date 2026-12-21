@@ -94,7 +94,9 @@ import {
   GEMINI_LIVE_TTS_GENERATIONS,
   getNeuralVoiceGenderMeta,
   isKeylessSttProfile,
+  isLocalOnnxDubEngine,
   LISTEN_MODEL_PROFILES,
+  MMS_V3_COMBO_LABEL,
   NEURAL_VOICE_GENDER_MODES,
   normalizeNeuralSteadyStyle,
   normalizeNeuralVoiceGenderMode,
@@ -633,6 +635,7 @@ export default function App() {
     if (initialSettings.dubEngine === "gemini-tts") return "gemini-tts";
     if (initialSettings.dubEngine === "mms-tts-khm") return "mms-tts-khm";
     if (initialSettings.dubEngine === "khmer-tts-v3") return "khmer-tts-v3";
+    if (initialSettings.dubEngine === "mms-v3-combo") return "mms-v3-combo";
     if (
       initialSettings.dubEngine === "voxcpm2" &&
       initialSettings.settingsVersion === 2
@@ -4378,7 +4381,7 @@ export default function App() {
   }, [isWarmingMmsTts]);
 
   useEffect(() => {
-    if (dubEngine !== "mms-tts-khm") return;
+    if (dubEngine !== "mms-tts-khm" && dubEngine !== "mms-v3-combo") return;
     let active = true;
     void fetchJsonSafe<{
       status: "idle" | "loading" | "ready" | "error";
@@ -4457,7 +4460,7 @@ export default function App() {
   }, [isWarmingKhmerTtsV3]);
 
   useEffect(() => {
-    if (dubEngine !== "khmer-tts-v3") return;
+    if (dubEngine !== "khmer-tts-v3" && dubEngine !== "mms-v3-combo") return;
     let active = true;
     void fetchJsonSafe<{
       status: "idle" | "loading" | "ready" | "error";
@@ -4492,10 +4495,16 @@ export default function App() {
       if (engine === "voxcpm2" && !voxCpm2SyncStatus?.connected) {
         void handleSyncVoxCpm2Repo(false);
       }
-      if (engine === "mms-tts-khm" && !mmsTtsStatus?.ready) {
+      if (
+        (engine === "mms-tts-khm" || engine === "mms-v3-combo") &&
+        !mmsTtsStatus?.ready
+      ) {
         void handleWarmMmsTts(true);
       }
-      if (engine === "khmer-tts-v3" && !khmerTtsV3Status?.ready) {
+      if (
+        (engine === "khmer-tts-v3" || engine === "mms-v3-combo") &&
+        !khmerTtsV3Status?.ready
+      ) {
         void handleWarmKhmerTtsV3(true);
       }
     },
@@ -5047,8 +5056,7 @@ export default function App() {
         (j) => !completedIds.has(j.id) && (sseTransportFailed || !failedErrorMap.has(j.id))
       );
       if (remaining.length > 0) {
-        const isLocalOnnxEngine =
-          activeEngine === "mms-tts-khm" || activeEngine === "khmer-tts-v3";
+        const isLocalOnnxEngine = isLocalOnnxDubEngine(activeEngine);
         const fbConcurrency =
           activeEngine === "voxcpm2" || isLocalOnnxEngine
             ? 1
@@ -5084,8 +5092,7 @@ export default function App() {
     }
 
     // Multi-wave guaranteed recovery passes so ZERO cues are ever skipped (preserving Edge gender lock)
-    const isLocalOnnx =
-      activeEngine === "mms-tts-khm" || activeEngine === "khmer-tts-v3";
+    const isLocalOnnx = isLocalOnnxDubEngine(activeEngine);
     const recoveryWaves: Array<{
       delayMs: number;
       maxConcurrency: number;
@@ -5187,6 +5194,9 @@ export default function App() {
     }
     if (dubEngineRef.current === "khmer-tts-v3") {
       return "Khmer TTS v3";
+    }
+    if (dubEngineRef.current === "mms-v3-combo") {
+      return MMS_V3_COMBO_LABEL;
     }
     if (dubEngineRef.current === "edge") {
       return `Neural ខ្មែរ · ${getNeuralVoiceGenderMeta(neuralGenderModeRef.current).shortLabel}`;
@@ -9031,6 +9041,19 @@ export default function App() {
                   {label}
                 </button>
               ))}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={dubEngine === "mms-v3-combo"}
+                onClick={() => handleChangeDubEngine("mms-v3-combo")}
+                className={`col-span-2 px-2 py-1.5 rounded-md text-[10px] font-semibold transition-colors text-center whitespace-nowrap ${
+                  dubEngine === "mms-v3-combo"
+                    ? "bg-gradient-to-r from-emerald-500/30 to-fuchsia-500/30 border border-emerald-400/70 text-white"
+                    : "bg-[#0B0E14] border border-white/10 text-slate-300 hover:text-white hover:bg-white/10"
+                }`}
+              >
+                {MMS_V3_COMBO_LABEL}
+              </button>
             </div>
             {dubEngine === "gemini-tts" ? (
               <div className="mt-1 p-1.5 rounded-md bg-sky-500/[0.09] border border-sky-400/35 space-y-1.5">
@@ -9244,6 +9267,54 @@ export default function App() {
                   <span className="truncate">
                     សំឡេងស្រីខ្មែរ · 48kHz Local
                   </span>
+                </div>
+              </div>
+            ) : dubEngine === "mms-v3-combo" ? (
+              <div className="mt-1 p-1.5 rounded-md bg-gradient-to-r from-emerald-500/[0.09] to-fuchsia-500/[0.09] border border-emerald-400/35 space-y-1.5">
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="font-semibold text-white truncate">
+                    {MMS_V3_COMBO_LABEL}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-1.5 text-[9.5px]">
+                  <span className="text-emerald-200 truncate">
+                    ប្រុស · MMS-TTS ខ្មែរ
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isWarmingMmsTts || mmsTtsStatus?.status === "loading"}
+                    onClick={() => void handleWarmMmsTts(true)}
+                    className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 font-medium text-emerald-100 transition-colors disabled:opacity-60"
+                  >
+                    {isWarmingMmsTts || mmsTtsStatus?.status === "loading" ? (
+                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                    ) : mmsTtsStatus?.ready ? (
+                      <Check className="w-2.5 h-2.5" />
+                    ) : (
+                      <RotateCcw className="w-2.5 h-2.5" />
+                    )}
+                    <span>{mmsTtsStatus?.ready ? "រួចរាល់" : "ផ្ទុក"}</span>
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-1.5 text-[9.5px]">
+                  <span className="text-fuchsia-200 truncate">
+                    ស្រី · Khmer TTS v3
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isWarmingKhmerTtsV3 || khmerTtsV3Status?.status === "loading"}
+                    onClick={() => void handleWarmKhmerTtsV3(true)}
+                    className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-fuchsia-500/20 hover:bg-fuchsia-500/35 font-medium text-fuchsia-100 transition-colors disabled:opacity-60"
+                  >
+                    {isWarmingKhmerTtsV3 || khmerTtsV3Status?.status === "loading" ? (
+                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                    ) : khmerTtsV3Status?.ready ? (
+                      <Check className="w-2.5 h-2.5" />
+                    ) : (
+                      <RotateCcw className="w-2.5 h-2.5" />
+                    )}
+                    <span>{khmerTtsV3Status?.ready ? "រួចរាល់" : "ផ្ទុក"}</span>
+                  </button>
                 </div>
               </div>
             ) : (

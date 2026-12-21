@@ -1436,6 +1436,7 @@ export const VoiceCloningDashboard: React.FC<VoiceCloningDashboardProps> = ({
                     <option value="voxcpm2">VoxCPM2 Clone 48kHz សុទ្ធ</option>
                     <option value="mms-tts-khm">MMS-TTS ខ្មែរ</option>
                     <option value="khmer-tts-v3">Khmer TTS v3</option>
+                    <option value="mms-v3-combo">MMS-TTS ខ្មែរ + Khmer TTS v3 (ប្រុស + ស្រី)</option>
                     <option value="edge">Neural Pitch-Matched (លឿន)</option>
                   </select>
                 </div>
@@ -1521,6 +1522,8 @@ export const VoiceCloningDashboard: React.FC<VoiceCloningDashboardProps> = ({
                       ? "MMS-TTS ខ្មែរ (ONNX Local · 48kHz)"
                       : engineMode === "khmer-tts-v3"
                       ? "Khmer TTS v3 (ONNX Local · 48kHz)"
+                      : engineMode === "mms-v3-combo"
+                      ? "តួប្រុស → MMS-TTS ខ្មែរ · តួស្រី → Khmer TTS v3 (ONNX Local · 48kHz)"
                       : engineMode === "voxcpm2"
                       ? `VoxCPM2 Standalone · ${voxCpm2SyncStatus?.repoSlug || VOXCPM2_KHMER_REPO_SLUG} (${
                           voxCpm2KhmerModelStatus?.ready ? VOXCPM2_KHMER_HF_REPO_ID : voxCpm2Model
@@ -1529,6 +1532,7 @@ export const VoiceCloningDashboard: React.FC<VoiceCloningDashboardProps> = ({
                     {engineMode !== "gemini-tts" &&
                     engineMode !== "mms-tts-khm" &&
                     engineMode !== "khmer-tts-v3" &&
+                    engineMode !== "mms-v3-combo" &&
                     voxCpm2SyncStatus?.commitSha
                       ? ` · ${voxCpm2SyncStatus.commitSha.slice(0, 7)}`
                       : ""}

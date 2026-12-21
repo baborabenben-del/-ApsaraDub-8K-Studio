@@ -57,6 +57,12 @@ import {
   resolveServerNeuralVoiceOverride,
 } from "./src/utils/neuralVoiceGender.ts";
 import {
+  isLocalOnnxDubEngine,
+  MMS_V3_COMBO_ENGINE_ID,
+  MMS_V3_COMBO_LABEL,
+  resolveMmsV3TargetEngine,
+} from "./src/utils/mmsV3Combo.ts";
+import {
   buildStoryContextSummaryBlock,
   buildTranslationSystemInstruction,
   condenseTranslationPreserveMeaning,
@@ -3694,6 +3700,14 @@ async function createApp() {
             local: true,
           },
           {
+            id: MMS_V3_COMBO_ENGINE_ID,
+            name: MMS_V3_COMBO_LABEL,
+            maleEngine: "mms-tts-khm",
+            femaleEngine: "khmer-tts-v3",
+            available: true,
+            local: true,
+          },
+          {
             id: "edge",
             name: "ApsaraVox Neural Khmer",
             available: true,
@@ -6556,83 +6570,57 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
           fallbackReason = parseFriendlyApiError(geminiErr).message;
         }
       }
-    } else if (engine === "mms-tts-khm") {
+    } else if (
+      engine === "mms-tts-khm" ||
+      engine === "khmer-tts-v3" ||
+      engine === MMS_V3_COMBO_ENGINE_ID
+    ) {
+      const targetLocalEngine =
+        engine === MMS_V3_COMBO_ENGINE_ID
+          ? resolveMmsV3TargetEngine(effectiveGender, params.voiceName)
+          : engine;
+      const engineLabel =
+        targetLocalEngine === "khmer-tts-v3" ? "Khmer TTS v3" : "MMS-TTS ខ្មែរ";
       try {
-        let mmsInputText = rawInputText;
-        const hasKhmerLetters = /[\u1780-\u17D2\u17E0-\u17E9]/.test(mmsInputText);
-        const hasCjkLetters = /[\u4E00-\u9FFF]/.test(mmsInputText);
+        let localInputText = rawInputText;
+        const hasKhmerLetters = /[\u1780-\u17D2\u17E0-\u17E9]/.test(localInputText);
+        const hasCjkLetters = /[\u4E00-\u9FFF]/.test(localInputText);
         if (hasCjkLetters && !hasKhmerLetters) {
           try {
             const translated = await quickTranslateChineseCueToKhmer(
-              sanitizeTextForSpeech(mmsInputText)
+              sanitizeTextForSpeech(localInputText)
             );
             if (/[\u1780-\u17D2]/.test(translated)) {
-              mmsInputText = translated;
+              localInputText = translated;
             }
           } catch {
             // Keep original text if auto-translation fails
           }
         } else if (hasCjkLetters && hasKhmerLetters) {
-          const khmerOnly = mmsInputText.replace(/[\u4E00-\u9FFF]+/g, " ").trim();
+          const khmerOnly = localInputText.replace(/[\u4E00-\u9FFF]+/g, " ").trim();
           if (/[\u1780-\u17D2]/.test(khmerOnly)) {
-            mmsInputText = khmerOnly;
+            localInputText = khmerOnly;
           }
         }
 
-        const mmsRes = await synthesizeWithMmsTtsKhmer({
-          text: mmsInputText,
-        });
-        if (hasAudibleWavSignal(mmsRes.wavBuffer)) {
-          wavBuffer = mmsRes.wavBuffer;
-          engineUsed = "mms-tts-khm";
+        const localRes =
+          targetLocalEngine === "khmer-tts-v3"
+            ? await synthesizeWithKhmerTtsV3({ text: localInputText })
+            : await synthesizeWithMmsTtsKhmer({ text: localInputText });
+        if (hasAudibleWavSignal(localRes.wavBuffer)) {
+          wavBuffer = localRes.wavBuffer;
+          engineUsed =
+            engine === MMS_V3_COMBO_ENGINE_ID
+              ? `${targetLocalEngine}-combo`
+              : targetLocalEngine;
         } else {
-          fallbackReason =
-            "MMS-TTS ខ្មែរ បានបង្កើតសំឡេងស្ងាត់ — ប្តូរទៅ Neural ខ្មែរ។";
+          fallbackReason = `${engineLabel} បានបង្កើតសំឡេងស្ងាត់ — ប្តូរទៅ Neural ខ្មែរ។`;
         }
-      } catch (mmsErr) {
+      } catch (localErr) {
         fallbackReason =
-          mmsErr instanceof Error
-            ? mmsErr.message
-            : "មិនអាចដំណើរការ MMS-TTS ខ្មែរ បានទេ — ប្តូរទៅ Neural ខ្មែរ។";
-      }
-    } else if (engine === "khmer-tts-v3") {
-      try {
-        let v3InputText = rawInputText;
-        const hasKhmerLetters = /[\u1780-\u17D2\u17E0-\u17E9]/.test(v3InputText);
-        const hasCjkLetters = /[\u4E00-\u9FFF]/.test(v3InputText);
-        if (hasCjkLetters && !hasKhmerLetters) {
-          try {
-            const translated = await quickTranslateChineseCueToKhmer(
-              sanitizeTextForSpeech(v3InputText)
-            );
-            if (/[\u1780-\u17D2]/.test(translated)) {
-              v3InputText = translated;
-            }
-          } catch {
-            // Keep original text if auto-translation fails
-          }
-        } else if (hasCjkLetters && hasKhmerLetters) {
-          const khmerOnly = v3InputText.replace(/[\u4E00-\u9FFF]+/g, " ").trim();
-          if (/[\u1780-\u17D2]/.test(khmerOnly)) {
-            v3InputText = khmerOnly;
-          }
-        }
-
-        const v3Res = await synthesizeWithKhmerTtsV3({
-          text: v3InputText,
-        });
-        if (hasAudibleWavSignal(v3Res.wavBuffer)) {
-          wavBuffer = v3Res.wavBuffer;
-          engineUsed = "khmer-tts-v3";
-        } else {
-          fallbackReason =
-            "Khmer TTS v3 បានបង្កើតសំឡេងស្ងាត់ — ប្តូរទៅ Neural ខ្មែរ។";
-        }
-      } catch (v3Err) {
-        fallbackReason =
-          v3Err instanceof Error
-            ? v3Err.message
-            : "មិនអាចដំណើរការ Khmer TTS v3 បានទេ — ប្តូរទៅ Neural ខ្មែរ។";
+          localErr instanceof Error
+            ? localErr.message
+            : `មិនអាចដំណើរការ ${engineLabel} បានទេ — ប្តូរទៅ Neural ខ្មែរ។`;
       }
     }
 
@@ -6760,8 +6748,7 @@ Your mission has 4 synchronized parts (ALL text outputs MUST be in natural, idio
       const batchSteady = normalizeNeuralSteadyStyle(neuralSteadyStyle);
       const concurrency =
         engine === "voxcpm2" ||
-        engine === "mms-tts-khm" ||
-        engine === "khmer-tts-v3" ||
+        isLocalOnnxDubEngine(engine) ||
         (engine === "edge" && batchSteady)
           ? 1
           : engine === "edge"
